@@ -13,6 +13,7 @@ var sanity_bar: ProgressBar
 var energy_bar: ProgressBar
 var temp_bar: ProgressBar
 var _exhaust_warned: bool = false
+var _tired_warned: bool = false
 
 # Condition chips (Sangrando/Enjoado/Congelando) — icons beside the stats panel, not a 6th bar.
 var _cond_box: VBoxContainer
@@ -48,7 +49,7 @@ var armor_dur_bar: ProgressBar
 var armor_swatch: ColorRect
 var armor_icon: TextureRect
 
-const HOTBAR_SIZE := 6
+const HOTBAR_SIZE := Inventory.HOTBAR_SIZE
 
 func _ready() -> void:
 	_build_ui()
@@ -71,6 +72,7 @@ func _build_ui() -> void:
 	hunger_bar = _make_bar(stats_panel, "Fome", "hunger", Color(0.9, 0.65, 0.15), Color(0.2, 0.15, 0.0), 10, 45)
 	sanity_bar = _make_bar(stats_panel, "Sanidade", "sanity", Color(0.3, 0.5, 0.95), Color(0.05, 0.05, 0.2), 10, 80)
 	energy_bar = _make_bar(stats_panel, "Energia", "energy", Color(0.55, 0.82, 0.25), Color(0.1, 0.14, 0.03), 10, 115)
+	energy_bar.tooltip_text = "Energia — cai com o tempo acordado, ao golpear e ao esquivar.\nRecupera DORMINDO numa cama: a da toca é de graça (🛏 no mapa [M]),\nou crie uma Cama de Panos (4 panos + 4 gramas). Zerada = exausto (-30% de velocidade)."
 	temp_bar = _make_bar(stats_panel, "Calor", "temp", Color(0.9, 0.55, 0.25), Color(0.16, 0.08, 0.02), 10, 150)
 
 	_cond_box = VBoxContainer.new()
@@ -225,7 +227,7 @@ func _build_ui() -> void:
 	# Controls hint (bottom-left)
 	var hint_label := Label.new()
 	hint_label.position = Vector2(10, 600)
-	hint_label.text = "WASD: Mover  |  Clique esq.: Atacar  |  E: Interagir/Pegar  |  T: Criação  |  I: Mochila  |  M: Mapa  |  Espaço: Esquiva  |  F: Trocar item  |  =/-: Tempo  |  F1: Debug"
+	hint_label.text = "WASD: Mover  |  Clique esq.: Atacar  |  Clique dir.: Arremessar  |  E: Interagir  |  Q: Esconder  |  T: Criação  |  I: Mochila  |  M: Mapa (N: mini)  |  Espaço: Esquiva  |  F: Trocar item  |  =/-: Tempo  |  F1: Debug"
 	hint_label.add_theme_font_size_override("font_size", 11)
 	hint_label.add_theme_color_override("font_color", Color(0.6, 0.6, 0.6, 0.8))
 	add_child(hint_label)
@@ -350,12 +352,73 @@ func _on_sanity_changed(current: float, maximum: float) -> void:
 func _on_energy_changed(current: float, maximum: float) -> void:
 	if energy_bar:
 		energy_bar.value = current / maximum
-	# Exhaustion teach: fires on hitting zero, re-arms after a real recovery.
+	# Energy teach (playtest 2026-10-17: "não sei onde recuperar"): a TIRED warning at 30% —
+	# before the penalty — and the exhausted one at zero, both saying WHERE the nearest bed is.
+	# Each re-arms after a real recovery, so it's once per tiredness cycle, not spam.
 	if current <= 0.001 and not _exhaust_warned:
 		_exhaust_warned = true
-		show_notification("😴 Exausto — durma numa cama para recuperar (-30% de velocidade)", 4.5)
-	elif current > maximum * 0.3:
+		_energy_teach("😴 Exausto, -30% de velocidade — durma: ")
+	elif current <= maximum * TIRED_PCT and not _tired_warned:
+		_tired_warned = true
+		_energy_teach("🥱 Cansado — durma numa cama: ")
+	if current > maximum * 0.3:
 		_exhaust_warned = false
+	if current > maximum * 0.6:
+		_tired_warned = false
+
+const TIRED_PCT := 0.3
+const COMPASS := ["a leste", "a sudeste", "ao sul", "a sudoeste", "a oeste", "a noroeste", "ao norte", "a nordeste"]
+
+const FAR_BED_SECS := 20
+
+## Two SHORT lines (one long line ran off the screen): where the nearest bed is, and — far from
+## every bed — the craft tip on its own line.
+func _energy_teach(prefix: String) -> void:
+	var secs := _nearest_bed_secs()
+	if secs >= 0:
+		show_notification(prefix + _bed_hint(), 6.0)
+	if secs < 0 or secs > FAR_BED_SECS:
+		show_notification("💡 Longe da toca? Crie uma Cama de Panos (4 panos + 4 gramas)", 6.0)
+
+## "~25s a noroeste (🛏 no mapa [M])" — beds are also marked on the map (MapMenu).
+func _bed_hint() -> String:
+	var bed := _nearest_bed()
+	if bed == null:
+		return "crie uma Cama de Panos"
+	var p = GameManager.player
+	var d: float = p.global_position.distance_to(bed.global_position)
+	if d < 200.0:
+		return "tem uma aqui do lado — [E]"
+	return "~%ds %s (🛏 no mapa [M])" % [_nearest_bed_secs(), _compass(bed.global_position - p.global_position)]
+
+## Walking seconds to the nearest bed; -1 when there is none (the boss can smash the den's).
+func _nearest_bed_secs() -> int:
+	var bed := _nearest_bed()
+	if bed == null:
+		return -1
+	return int(ceil(GameManager.player.global_position.distance_to(bed.global_position) / Player.SPEED))
+
+func _nearest_bed() -> Node2D:
+	var p = GameManager.player
+	var structures = GameManager.world.get_node_or_null("Structures") if GameManager.world else null
+	if p == null or not is_instance_valid(p) or structures == null:
+		return null
+	var best: Node2D = null
+	var best_d := INF
+	for st in structures.get_children():
+		if st is Bed:
+			var d: float = p.global_position.distance_to(st.global_position)
+			if d < best_d:
+				best_d = d
+				best = st
+	return best
+
+## 8-way pt-BR compass; screen +y is south (the map is drawn north-up).
+func _compass(v: Vector2) -> String:
+	var i := int(round(v.angle() / (TAU / 8.0))) % 8
+	if i < 0:
+		i += 8
+	return COMPASS[i]
 
 func _on_temperature_changed(current: float, maximum: float) -> void:
 	if temp_bar:

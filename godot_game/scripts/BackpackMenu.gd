@@ -15,12 +15,15 @@ var panel: InventorySlot   # also the drop-zone for dragging items from the hotb
 var slots_holder: Control
 var empty_label: Label
 
-const PANEL_W := 380
-const MIN_H := 140
-const HOLDER_Y := 50    # below the title/separator
-const SLOT := 60
-const GAP := 6
-const COLS := 5
+# Playtest 2026-11 ("inventário muito pequeno"): 5 small columns that shrank to the content read
+# as a tiny pouch. Now a wide fixed grid with visible empty cells (MIN_ROWS), bigger slots.
+const COLS := 8
+const SLOT := 68
+const GAP := 8
+const MIN_ROWS := 4
+const HOLDER_Y := 52    # below the title/separator
+const PANEL_W := 24 + COLS * (SLOT + GAP) - GAP
+const MIN_H := HOLDER_Y + MIN_ROWS * (SLOT + GAP) + 6
 
 func _ready() -> void:
 	_build_ui()
@@ -55,7 +58,7 @@ func _build_ui() -> void:
 	panel.add_child(title)
 
 	var hint := Label.new()
-	hint.text = "clique: usar/equipar  |  direito: soltar 1  |  arraste p/ fora: jogar tudo"
+	hint.text = "clique: usar/equipar  |  direito: soltar 1  |  arraste p/ a barra: equipar  |  arraste p/ fora: jogar tudo"
 	hint.position = Vector2(108, 17)
 	hint.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	hint.add_theme_font_size_override("font_size", 10)
@@ -82,7 +85,7 @@ func _build_ui() -> void:
 	panel.add_child(slots_holder)
 
 	empty_label = Label.new()
-	empty_label.text = "Vazia"
+	empty_label.text = "Vazia — o que não cabe na barra rápida fica guardado aqui"
 	empty_label.size = Vector2(PANEL_W, 20)
 	empty_label.position = Vector2(0, MIN_H * 0.5 - 10)
 	empty_label.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -130,20 +133,34 @@ func _refresh() -> void:
 	ids.sort()
 	empty_label.visible = ids.is_empty()
 
-	for i in ids.size():
-		var col: int = i % COLS
-		var row: int = i / COLS
-		var item_id: String = ids[i]
-		var slot := _make_slot(item_id)
-		slot.position = Vector2(col * (SLOT + GAP), row * (SLOT + GAP))
-		slots_holder.add_child(slot)
+	# A real grid: at least MIN_ROWS rows, empty cells drawn as dim frames (decor only — drops
+	# land on the panel itself, which is the backpack drop zone).
+	var rows: int = maxi(MIN_ROWS, int(ceil(float(ids.size()) / float(COLS))))
+	for i in rows * COLS:
+		var pos := Vector2((i % COLS) * (SLOT + GAP), (i / COLS) * (SLOT + GAP))
+		if i < ids.size():
+			var slot := _make_slot(ids[i])
+			slot.position = pos
+			slots_holder.add_child(slot)
+		else:
+			slots_holder.add_child(_make_empty_cell(pos))
 
-	# Grow the panel to fit the rows, keeping it centred.
-	var rows: int = maxi(1, int(ceil(float(ids.size()) / float(COLS))))
-	var content_h: int = HOLDER_Y + rows * (SLOT + GAP) + 8
-	panel.size.y = maxi(MIN_H, content_h)
+	panel.size.y = HOLDER_Y + rows * (SLOT + GAP) + 6
 	panel.position = Vector2(640 - PANEL_W * 0.5, 360 - panel.size.y * 0.5)
-	empty_label.position.y = panel.size.y * 0.5 - 10
+	empty_label.position.y = HOLDER_Y + 2 * (SLOT + GAP) - 14
+
+func _make_empty_cell(pos: Vector2) -> Control:
+	var cell := Panel.new()
+	cell.position = pos
+	cell.size = Vector2(SLOT, SLOT)
+	cell.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	var st := StyleBoxFlat.new()
+	st.bg_color = Color(0.1, 0.09, 0.08, 0.7)
+	st.set_border_width_all(1)
+	st.border_color = Color(0.22, 0.2, 0.17)
+	st.set_corner_radius_all(4)
+	cell.add_theme_stylebox_override("panel", st)
+	return cell
 
 func _make_slot(item_id: String) -> Control:
 	var item_data = ItemDatabase.get_item(item_id)
@@ -195,8 +212,8 @@ func _make_slot(item_id: String) -> Control:
 	else:
 		var swatch := ColorRect.new()
 		swatch.color = item_data.color if item_data else Color(0.5, 0.5, 0.5)
-		swatch.size = Vector2(34, 34)
-		swatch.position = Vector2(13, 8)
+		swatch.size = Vector2(40, 40)
+		swatch.position = Vector2((SLOT - 40) * 0.5, 8)
 		swatch.mouse_filter = Control.MOUSE_FILTER_IGNORE
 		slot.add_child(swatch)
 

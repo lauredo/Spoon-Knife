@@ -26,6 +26,10 @@ func interact(_player: Player) -> void:
 	else:
 		menu.open(self)
 
+func interact_hint(_player: Player) -> String:
+	var menu = GameManager.quest_menu
+	return "Fechar missões" if menu != null and menu.is_open else "Ver missões"
+
 func _draw() -> void:
 	# Wooden notice board with pinned papers.
 	var wood := Color(0.5, 0.35, 0.18)

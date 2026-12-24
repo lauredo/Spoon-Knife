@@ -22,14 +22,14 @@ func _input(event: InputEvent) -> void:
 
 func _build_ui() -> void:
 	_panel = Panel.new()
-	_panel.size = Vector2(240, 372)
+	_panel.size = Vector2(240, 496)
 	_panel.position = Vector2(1280 - 252, 12)
 	_panel.add_theme_stylebox_override("panel", MenuUI.panel_style())
 	add_child(_panel)
 
 	var col := VBoxContainer.new()
 	col.position = Vector2(12, 10)
-	col.size = Vector2(216, 352)
+	col.size = Vector2(216, 476)
 	col.add_theme_constant_override("separation", 7)
 	_panel.add_child(col)
 
@@ -65,6 +65,16 @@ func _build_ui() -> void:
 	_btn(col, "→ Toca (mata)", func(): _teleport(WorldGenerator.SPAWN_POS))
 	_btn(col, "→ Marina", func(): _teleport(_wg_spot(WorldGenerator.District.MARINA)))
 	_btn(col, "→ Ilha de Itacuruçá", func(): _teleport(WorldGenerator.ISLANDS[0]["c"]))
+	_btn(col, "→ Beira-mar (testar balsa)", _teleport_shore)
+
+	var sep2 := ColorRect.new()
+	sep2.color = Color(0.35, 0.28, 0.18)
+	sep2.custom_minimum_size = Vector2(0, 2)
+	col.add_child(sep2)
+	# Playtest 2026-11: "não consegui pegar a balsa para testar" — straight to the item / mats.
+	_btn(col, "Dar balsa", func(): _give({"raft": 1}))
+	_btn(col, "Kit de materiais", func(): _give({"wood": 20, "stone": 12, "twig": 12, "grass": 20,
+		"rope": 6, "cloth": 8, "flint": 6}))
 
 	_btn(col, "Voltar ao normal", _restore)
 
@@ -117,6 +127,32 @@ func _on_god(on: bool) -> void:
 func _teleport(pos: Vector2) -> void:
 	if GameManager.player:
 		GameManager.player.global_position = pos
+
+## On the sand just above the REAL waterline at the marina (scanned — the coastline function sits
+## far above the water there, and the tide moves it) — walk south (S) into the sea to sail.
+func _teleport_shore() -> void:
+	var wg = get_tree().current_scene.get_node_or_null("World/WorldGenerator")
+	if wg == null or not wg.has_method("is_water"):
+		return
+	var x := WorldGenerator.MARINA_X
+	var y: float = wg.coastline_y(x) - 400.0
+	var limit: float = y + 6000.0
+	while not wg.is_water(Vector2(x, y)) and y < limit:
+		y += 50.0
+	_teleport(Vector2(x, y - 120.0))
+	_notify("Beira-mar — ande para o sul (S) para entrar no mar")
+
+func _give(items: Dictionary) -> void:
+	var p = GameManager.player
+	if p == null:
+		return
+	var parts := PackedStringArray()
+	for id in items:
+		var got: int = p.inventory.add_item(str(id), int(items[id]))
+		if got > 0:
+			var d = ItemDatabase.get_item(str(id))
+			parts.append("%d %s" % [got, d.display_name if d else str(id)])
+	_notify("Recebeu: " + (", ".join(parts) if not parts.is_empty() else "nada (já tinha o máximo)"))
 
 func _restore() -> void:
 	var cam := _camera()

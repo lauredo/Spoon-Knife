@@ -21,6 +21,7 @@ const TABLE_TRASH := [
 	{"item": "cloth", "w": 25.0, "min": 1, "max": 2},
 	{"item": "scrap", "w": 20.0, "min": 1, "max": 2},
 	{"item": "shiny_thing", "w": 5.0, "min": 1, "max": 1},
+	{"item": "tin_can", "w": 18.0, "min": 1, "max": 2},  # stealth kit: the loud lure
 ]
 const TABLE_FRIDGE := [
 	{"item": "canned_food", "w": 30.0, "min": 1, "max": 2},
@@ -71,6 +72,17 @@ func _ready() -> void:
 func get_structure_type() -> String:
 	return "loot_container"
 
+func interact_hint(_player: Player) -> String:
+	if searched:
+		return ""
+	return {Kind.TRASH_BIN: "Vasculhar lixeira", Kind.FRIDGE: "Abrir geladeira",
+		Kind.CABINET: "Vasculhar armário", Kind.SHELF: "Vasculhar prateleira"}.get(kind, "Vasculhar")
+
+## Stealth kit: a street bin doubles as a hiding spot (Q) — searched or not, an empty bin hides you
+## just as well. Fridges/cabinets/shelves are furniture, not cover.
+func is_hide_spot() -> bool:
+	return kind == Kind.TRASH_BIN
+
 func interact(player: Player) -> void:
 	if searched:
 		_notify("Vazio...")
@@ -114,9 +126,15 @@ func _alert_humans() -> void:
 	var mobs = GameManager.world.get_node_or_null("Mobs")
 	if mobs == null:
 		return
+	var heard := false
 	for m in mobs.get_children():
-		if m is HumanNPC and m.global_position.distance_to(global_position) < HumanNPC.NOISE_RANGE:
+		if m is HumanNPC and not m._sleeping and m.global_position.distance_to(global_position) < HumanNPC.NOISE_RANGE:
 			m.hear_noise(global_position)
+			heard = true
+	# Stealth kit teach: the first time your noise draws them, show that noise is also a TOOL.
+	if heard and not GameManager.throw_taught:
+		GameManager.throw_taught = true
+		_notify("💡 O barulho atraiu os humanos! [Clique dir.] arremessa pedra ou lata vazia — use o barulho para levá-los para longe")
 
 func _roll_loot() -> Dictionary:
 	var table := _table_for()

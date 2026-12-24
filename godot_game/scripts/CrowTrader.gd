@@ -28,6 +28,10 @@ func interact(player: Player) -> void:
 	else:
 		menu.open(player, self)
 
+func interact_hint(_player: Player) -> String:
+	var menu = GameManager.trade_menu
+	return "Fechar trocas" if menu != null and menu.is_open else "Trocar com o corvo"
+
 func _process(delta: float) -> void:
 	_bob += delta * 2.0
 	queue_redraw()

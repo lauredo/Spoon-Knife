@@ -6,7 +6,7 @@ signal item_equipped(item_id: String)
 signal durability_changed(item_id: String, current: int, maximum: int)
 signal armor_changed(item_id: String)
 
-const HOTBAR_SIZE := 6
+const HOTBAR_SIZE := 9  # playtest 2026-11: 6 felt cramped; keys 1-9
 
 var items: Dictionary = {}
 var equipped_slot: int = 0

@@ -169,7 +169,6 @@ sugestões sempre.**
   Armadura de Carapaça); tribo de coelhos → **colônia de guaxinins** (ColonyRaccoon com máscara/cauda
   anelada) com **corvo mercador** (CrowTrader; ele já trocava coisa brilhante); UI 100% pt-BR
   (Criação/Mochila/categorias/fases do dia traduzidas só na exibição — chaves internas intactas).
-  Perks/reputação AINDA PENDENTES.
 - **Pacote de UX** ✅ *(2026-08-06)*: pilha de notificações (até 4 simultâneas, dedupe — antes se
   sobrescreviam); sanidade legível (aviso pedagógico no 1º cruzamento do limiar, popup "+10 sanidade"
   ao golpear sombra via FloatText, aviso 1×/noite quando a drenagem no escuro começa); tooltips ricos
@@ -185,8 +184,52 @@ sugestões sempre.**
   (heat)** — ser AVISTADO por humano soma +15 numa barra global 0-100 que decai 12/min e persiste no
   save; ≥30 = "alertas", ≥60 = "CAÇADA" (humanos até +25% de visão e +20% de velocidade; o cone
   desenhado no chão cresce junto — a furtividade continua legível).
+- **Kit de furtividade** ✅ *(2026-10-17)*: os verbos de ladrão do guaxinim ("foge, se esconde,
+  distrai"). **Esconder [Q]** numa lixeira de rua ou arbusto (novas **sebes nos quintais da vila** —
+  arbusto antes só existia na mata, onde não há humanos): só os olhos espiam; humanos não te veem,
+  mas **bicho tem faro** (cães/ratos/sombras ignoram o esconderijo e qualquer mordida te tira de lá).
+  **Contra-jogo**: quem te VIU entrar vem até o esconderijo e te arranca (volta a perseguição);
+  quem perde você de vista volta ao último lugar onde te viu; em **alerta/CAÇADA** o investigador
+  cutuca uma lixeira próxima por palpite (35%/70%). Escondido, a **Vigilância esfria 2,5×** mais
+  rápido ("ficar na moita", literalmente) — mas fome/energia/noite seguem correndo.
+  **Arremessar [clique direito]**: pedra (barulho fraco, ~260px, cai no chão e dá pra recuperar —
+  se tiver coragem de ir onde os humanos foram) ou **Lata Vazia** (item novo: barulho forte ~460px,
+  se gasta; sai de lixeiras e de **todo Enlatado que você come**). O barulho chama humanos que não
+  estão perseguindo (mesmo `hear_noise` do saque) e **cancela uma busca pendente** — o combo é
+  atrair o curioso para longe de DENTRO da lixeira. Um anel no chão mostra até onde o barulho
+  chegou. Ensino contextual: 1º avistamento → dica de esconder; 1º saque que atrai humanos → dica
+  de arremesso; prompt "[Q] Esconder" só aparece de dia com humano por perto. Validado: 23
+  cenários automáticos + capturas de tela. Prepara o 3º chefe, o **Exterminador Veterano**.
+- **Menu de Criação v2** ✅ *(2026-10-17, feedback de playtest: "interface pequena, scroll para
+  achar o Criar")*: dois painéis 760×500 — lista compacta por categoria (✓ = dá pra criar agora,
+  filtro "Só o que posso criar") + detalhes (ícone grande, efeitos, PARA QUE SERVE, ingredientes
+  com tenho/preciso em verde/vermelho, estação exigida, botão Criar fixo com o motivo do bloqueio).
+  **Clique duplo ou Enter cria.** Atualiza ao vivo (inventário e estação por perto), não perde
+  rolagem nem seleção. Bug antigo corrigido: criar item já no limite da pilha (2º machado, tocha
+  nova) comia os ingredientes e não dava nada — agora fica bloqueado com o motivo.
+- **Energia legível** ✅ *(2026-10-17, playtest: "não sei onde recuperar energia")*: camas
+  marcadas no mapa (ícone lilás; a da toca com o rótulo "Toca") + linha na legenda; aviso de
+  **Cansado aos 30%** (antes da penalidade) e de Exausto aos 0%, ambos dizendo ONDE fica a cama
+  mais próxima ("~33s a noroeste"); longe de casa (>20s), uma 2ª linha sugere criar a Cama de
+  Panos. Tooltip na barra de Energia explica o que gasta e como recupera. O menu de criação
+  também diz "Dormir recupera ENERGIA" na cama.
+- **Playtest #1 — rodada de ajustes** ✅ *(2026-11-02)*: **barra rápida 6 → 9** (teclas 1–9) +
+  **mochila maior** (grade 8×4 com espaços vazios visíveis, slots 68px); **minimapa** no canto
+  (mesma névoa e marcadores do mapa, seta do guaxinim; **N** liga/desliga, salvo nas
+  configurações); **prompts "[E] …"** contextuais sobre o alvo do E (Acender/Pôr lenha, Pegar
+  frutinhas, Vasculhar, Abrir baú, Dormir, Plantar/Colher, Pegar X, Ver missões, Trocar com o
+  corvo; bancada ganhou E = abrir Criação), desenhados acima do mundo, mesclados com o [Q];
+  **segurar** clique repete o golpe com **mira automática** (bicho > árvore/pedra; nunca humano
+  nem guaxinim da colônia; sem alvo, segurar não golpeia o ar) e **segurar E** coleta em
+  sequência (drops/grama/frutinhas — nunca reabre menu nem gasta lenha); golpe com **avanço +
+  tranco** no lugar do arco amarelo solto; **Martelo** (galho 2 + pedra 2 + corda 1): 3 golpes
+  desmontam o que VOCÊ construiu e devolvem a receita inteira (baú solta o que tinha; fogueira
+  apagada antes; segurar não pula para outra construção; nada do mundo é desmontável). Debug F1:
+  dar balsa, kit de materiais, ir à beira-mar real. Bugs pegos: drop que só cabia em parte
+  sumia com o resto; atalho de beira-mar caía a 3.600px da água.
 - **Depois**: pass de arte 2.5D (o tema já validado em placeholder), estilingue/armadilhas/bombas,
-  âncoras restantes, fronteiras dinâmicas.
+  âncoras restantes, fronteiras dinâmicas. Furtividade v2: cães que farejam esconderijos (o Colar
+  do Alfa ganha valor), garrafa (barulho médio), esconderijo "manjado" se usado demais.
 
 ## Decisões travadas (herdadas + novas)
 2.5D isométrico fixo, arte pintada (depois) · sem fim, placar em dias · sanidade fica · lua rege a

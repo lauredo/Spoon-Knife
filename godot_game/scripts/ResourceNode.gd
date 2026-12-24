@@ -205,6 +205,20 @@ func interact(player: Player) -> void:
 		_:
 			pass
 
+func interact_hint(_player: Player) -> String:
+	if is_depleted:
+		return ""
+	match resource_type:
+		ResourceType.GRASS_TUFT:
+			return "Arrancar grama"
+		ResourceType.BUSH:
+			return "Pegar frutinhas" if has_berries else ""
+	return ""
+
+## Stealth kit: a leafy bush is cover (Q) — grass/trees/rocks aren't, and a broken bush is gone.
+func is_hide_spot() -> bool:
+	return resource_type == ResourceType.BUSH and not is_depleted
+
 ## Pick the berries off a bush without killing it. They regrow after BERRY_REGROW.
 func _pick_berries(player: Player) -> void:
 	if not has_berries:

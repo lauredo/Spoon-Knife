@@ -43,6 +43,10 @@ func interact(player: Player) -> void:
 	else:
 		menu.open(self, player)
 
+func interact_hint(_player: Player) -> String:
+	var menu = GameManager.chest_menu
+	return "Fechar baú" if menu != null and menu.is_open and menu.chest == self else "Abrir baú"
+
 ## Try to store `amount` of an item type. Returns how many were actually stored (respecting the
 ## per-type max_stack and the chest's distinct-type capacity); the caller removes that many.
 func deposit(item_id: String, amount: int) -> int:

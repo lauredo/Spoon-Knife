@@ -11,6 +11,7 @@ var master_volume: float = 1.0  # linear 0..1
 # Accessibility: 0 = the designed (very dark) night; 1 = up to 50% less darkness.
 # Read every frame by DayNightCycle._update_darkness — no apply step needed.
 var night_brightness: float = 0.0
+var show_minimap: bool = true  # corner minimap (N toggles; MapMenu draws it)
 
 func _ready() -> void:
 	load_settings()
@@ -23,11 +24,13 @@ func load_settings() -> void:
 	fullscreen = cfg.get_value("video", "fullscreen", false)
 	master_volume = clampf(cfg.get_value("audio", "master_volume", 1.0), 0.0, 1.0)
 	night_brightness = clampf(cfg.get_value("video", "night_brightness", 0.0), 0.0, 1.0)
+	show_minimap = bool(cfg.get_value("hud", "show_minimap", true))
 
 func save_settings() -> void:
 	var cfg := ConfigFile.new()
 	cfg.set_value("video", "fullscreen", fullscreen)
 	cfg.set_value("video", "night_brightness", night_brightness)
+	cfg.set_value("hud", "show_minimap", show_minimap)
 	cfg.set_value("audio", "master_volume", master_volume)
 	cfg.save(PATH)
 
@@ -53,6 +56,10 @@ func set_master_volume(v: float) -> void:
 
 func set_night_brightness(v: float) -> void:
 	night_brightness = clampf(v, 0.0, 1.0)
+	save_settings()
+
+func set_show_minimap(v: bool) -> void:
+	show_minimap = v
 	save_settings()
 
 func apply_master_volume() -> void:

@@ -46,7 +46,7 @@ func save_game(main: Node) -> void:
 		"island": GameManager.island_reached,
 		"rep": GameManager.reputation,
 		"player": {
-			"x": p.global_position.x, "y": p.global_position.y,
+			"x": p.save_position().x, "y": p.save_position().y,  # never inside a hiding spot
 			"hp": p.stats.health, "hunger": p.stats.hunger, "sanity": p.stats.sanity,
 			"energy": p.stats.energy, "temp": p.stats.temperature,
 			"bleed": p.stats.bleeding_timer, "sick": p.stats.sick_timer,

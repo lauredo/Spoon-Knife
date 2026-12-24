@@ -13,12 +13,18 @@ const HEAR_RANGE := 70.0           # this close they notice you no matter where 
 const LOSE_SIGHT_TIME := 2.5
 const INVESTIGATE_LINGER := 2.0
 const NOISE_RANGE := 420.0         # how far a container search carries
+# Stealth kit counterplay: hiding beats EYES, not memory. Whoever saw you dive in walks over and
+# yanks you out; during a manhunt an investigator may poke a nearby bin on a hunch.
+const SEARCH_REACH := 40.0
+const POKE_RADIUS := 160.0
+const POKE_CHANCE := [0.0, 0.35, 0.7]  # by GameManager.heat_tier(): calm / alerta / CAÇADA
 
 var home_pos: Vector2 = Vector2.ZERO
 var shirt_col: Color = Color(0.35, 0.5, 0.7)
 var _facing: Vector2 = Vector2.DOWN
 var _sleeping: bool = false
 var _lost_timer: float = 0.0
+var _search_spot: Node2D = null  # the bin/bush they're walking over to check
 
 func _init() -> void:
 	mob_name = "Humano"
@@ -56,14 +62,29 @@ func take_damage(amount: float, attacker: Node = null) -> void:
 		state = State.CHASE
 		_lost_timer = 0.0
 
-## A noise (container search) pulls idle humans to investigate the spot.
+## A noise (container search, thrown stone/can) pulls non-chasing humans to investigate the spot.
+## It also overrides a pending hiding-spot search — that's the lure-from-the-bin combo.
 func hear_noise(pos: Vector2) -> void:
 	if is_dead or _sleeping or state == State.CHASE or state == State.ATTACK or state == State.FLEE:
 		return
+	_search_spot = null
 	last_known_target_pos = pos
 	target = null
 	state = State.ALERT
 	_facing = (pos - global_position).normalized()
+
+## The player just dove into a bin/bush. If this human's cone was ON them, they saw it happen:
+## they walk over to check that exact spot (see _search_hiding_spot).
+func on_player_hid(p: Node, spot: Node2D) -> void:
+	if is_dead or _sleeping or state == State.FLEE or not _cone_sees(p):
+		return
+	if state != State.CHASE and state != State.ATTACK:
+		GameManager.add_heat(GameManager.HEAT_PER_SPOT)  # a fresh sighting, same as _spot
+	target = null
+	_search_spot = spot
+	last_known_target_pos = spot.global_position
+	_lost_timer = 0.0
+	state = State.ALERT
 
 func _physics_process(delta: float) -> void:
 	var day := _is_daytime()
@@ -87,6 +108,7 @@ func _set_sleeping(v: bool) -> void:
 	if v:
 		velocity = Vector2.ZERO
 		state = State.IDLE
+		_search_spot = null
 		global_position = home_pos
 
 ## Full custom state machine (cone-based stealth) — movement itself is reused from MobBase.
@@ -112,12 +134,22 @@ func _update_state(delta: float) -> void:
 		State.ALERT:
 			if sees:
 				_spot(p)
+			elif _search_spot != null:
+				if not is_instance_valid(_search_spot):
+					_search_spot = null
+				elif global_position.distance_to(_search_spot.global_position) < SEARCH_REACH:
+					_search_hiding_spot(p)
 			elif global_position.distance_to(last_known_target_pos) < 34.0:
-				state = State.IDLE               # arrived at the noise: look around, give up
-				state_timer = INVESTIGATE_LINGER
+				if not _maybe_poke(p):
+					state = State.IDLE           # arrived at the noise: look around, give up
+					state_timer = INVESTIGATE_LINGER
 		State.CHASE:
 			if not is_instance_valid(target):
 				state = State.IDLE
+				return
+			if not sees and _target_hidden():
+				target = null                # vanished into a bin out of sight: no tracking it —
+				state = State.ALERT          # walk back to the last place they SAW you
 				return
 			if sees:
 				_lost_timer = 0.0
@@ -134,6 +166,10 @@ func _update_state(delta: float) -> void:
 			if not is_instance_valid(target):
 				state = State.IDLE
 				return
+			if _target_hidden():
+				target = null
+				state = State.ALERT
+				return
 			if global_position.distance_to(target.global_position) > attack_range * 1.3:
 				state = State.CHASE
 			elif attack_timer <= 0.0:
@@ -146,15 +182,59 @@ func _spot(p: Node) -> void:
 	target = p
 	state = State.CHASE
 	_lost_timer = 0.0
+	_search_spot = null
 	GameManager.add_heat(GameManager.HEAT_PER_SPOT)  # every fresh sighting feeds the manhunt
+	if not GameManager.spotted_taught:
+		GameManager.spotted_taught = true
+		if GameManager.hud and GameManager.hud.has_method("show_notification"):
+			GameManager.hud.show_notification("💡 Te viram! Saia da vista deles e aperte [Q] numa lixeira ou arbusto para se esconder", 5.5)
+
+func _target_hidden() -> bool:
+	var pl := target as Player
+	return pl != null and pl.is_hidden
+
+## Arrived at the spot they're suspicious of: if the raccoon is in THAT spot, drag it out and the
+## chase is back on (a fresh sighting); an empty bin means they shrug and linger.
+func _search_hiding_spot(p: Node) -> void:
+	var spot := _search_spot
+	_search_spot = null
+	var pl := p as Player
+	if pl != null and pl.is_hidden and pl.hide_spot == spot:
+		pl.leave_hiding(true)
+		_facing = (pl.global_position - global_position).normalized()
+		_spot(pl)
+	else:
+		state = State.IDLE
+		state_timer = INVESTIGATE_LINGER
+
+## Reached a noise/last-seen spot and found nothing: during a manhunt they may poke a nearby bin on
+## a hunch (35% alerta / 70% CAÇADA) — the price of hiding while the whole town is looking.
+func _maybe_poke(p: Node) -> bool:
+	var pl := p as Player
+	if pl == null or not pl.is_hidden or not is_instance_valid(pl.hide_spot):
+		return false
+	if pl.hide_spot.global_position.distance_to(global_position) > POKE_RADIUS:
+		return false
+	if randf() >= float(POKE_CHANCE[GameManager.heat_tier()]):
+		return false
+	_search_spot = pl.hide_spot
+	last_known_target_pos = _search_spot.global_position
+	return true
 
 ## Heat sharpens the town: up to +25% vision and +20% speed at full vigilância. The drawn cone
 ## uses the SAME value, so the buff stays readable on the ground (fun>realism).
 func _vision_range() -> float:
 	return VISION_RANGE * (1.0 + 0.25 * GameManager.heat_factor())
 
-## Cone + physical line of sight: walls/trees/rocks (World layer) block the ray.
+## A hidden raccoon is invisible to human eyes (stealth kit) — memory is handled by on_player_hid.
 func _can_see(p: Node) -> bool:
+	var pl := p as Player
+	if pl != null and pl.is_hidden:
+		return false
+	return _cone_sees(p)
+
+## Cone + physical line of sight: walls/trees/rocks (World layer) block the ray.
+func _cone_sees(p: Node) -> bool:
 	var to: Vector2 = p.global_position - global_position
 	var dist := to.length()
 	if dist > _vision_range():

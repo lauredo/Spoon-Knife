@@ -26,6 +26,11 @@ const HEAT_DECAY_PER_MIN := 12.0   # spotted 4x = tier 2; full cool-down in ~8 m
 var heat: float = 0.0
 var _heat_tier: int = 0
 var night_loot_warned: bool = false  # one-shot teach for the night-looting sanity price
+# Stealth kit: hiding = laying low, LITERALLY — the town cools off faster while you're in a bin.
+const HEAT_HIDDEN_MULT := 2.5
+var spotted_taught: bool = false     # one-shot teaches: first sighting → hide tip,
+var throw_taught: bool = false       # first noise investigated → throw tip, first hide → rules
+var hide_taught: bool = false
 
 # ── Progressão (S6): perks por marcos — NUNCA grind de skill (lock do GDD) ─────────────────
 # Milestones are concrete and varied (survive, hunt, gather, loot, sleep, explore), so playing
@@ -81,7 +86,9 @@ func _ready() -> void:
 
 func _process(delta: float) -> void:
 	if heat > 0.0 and not is_game_over:
-		heat = maxf(0.0, heat - HEAT_DECAY_PER_MIN / 60.0 * delta)
+		var hidden: bool = player != null and is_instance_valid(player) and player.get("is_hidden") == true
+		var rate := HEAT_DECAY_PER_MIN * (HEAT_HIDDEN_MULT if hidden else 1.0)
+		heat = maxf(0.0, heat - rate / 60.0 * delta)
 		_check_heat_tier()
 
 func add_heat(amount: float) -> void:
@@ -200,6 +207,9 @@ func reset_game_state() -> void:
 	heat = 0.0
 	_heat_tier = 0
 	night_loot_warned = false
+	spotted_taught = false
+	throw_taught = false
+	hide_taught = false
 	perks = {}
 	kills = 0
 	harvests = 0

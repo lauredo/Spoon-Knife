@@ -25,6 +25,7 @@ func _initialize() -> void:
 	_write("boss_roar", _gen_boss(rng), false)
 	_write("ambience_night", _gen_ambience(), true)
 	_write("dig", _gen_dig(rng), false)  # last so it doesn't shift the RNG of the sounds above
+	_write("clank", _gen_clank(), false)  # no RNG — safe after dig
 
 	print("AUDIO BUILD DONE")
 	quit()
@@ -160,6 +161,26 @@ func _gen_dig(rng: RandomNumberGenerator) -> PackedFloat32Array:
 		prev = lp
 		var thump := sin(TAU * 70.0 * t) * exp(-t * 14.0)
 		a[i] = clampf(lp * 0.55 * env + thump * 0.5, -1.0, 1.0) * 0.8
+	return a
+
+## Tin can hitting pavement (stealth-kit lure): a few INHARMONIC partials — what makes metal read
+## as metal — with a fast attack, a bright clink on top and a second smaller bounce.
+func _gen_clank() -> PackedFloat32Array:
+	var dur := 0.42
+	var a := _buf(dur)
+	var partials := [[523.0, 1.0], [1187.0, 0.6], [1931.0, 0.45], [2764.0, 0.3]]
+	for i in a.size():
+		var t := float(i) / R
+		var s := 0.0
+		for pr in partials:
+			var f: float = pr[0]
+			var amp: float = pr[1]
+			s += sin(TAU * f * t) * amp * exp(-t * (9.0 + f * 0.004))
+			if t > 0.16:  # the bounce: same metal, quieter
+				var tb := t - 0.16
+				s += sin(TAU * f * 1.02 * tb) * amp * 0.35 * exp(-tb * (14.0 + f * 0.005))
+		var click := exp(-t * 400.0) * 0.5
+		a[i] = clampf((s * 0.32 + click) * minf(t / 0.002, 1.0), -1.0, 1.0)
 	return a
 
 ## Night ambience: an eerie low drone. All component frequencies and LFOs complete a whole number

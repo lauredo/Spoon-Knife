@@ -78,8 +78,25 @@ func generate() -> void:
 	var den_bed := Bed.new()
 	den_bed.position = SPAWN_POS + Vector2(80.0, -20.0)
 	structures_node.add_child(den_bed)
+	_generate_hedges()
 	_create_boundaries()
 	_assign_save_ids()
+
+## Stealth kit: leafy hedges in the town's yards, so cover isn't only a street-bin thing (bushes
+## used to exist only in the forest, where no humans are). Generated LAST with its own seed
+## offset, so every older resource keeps its tree-order save id — SaveSystem keys depletion by that
+## index, and inserting these earlier would scramble existing saves.
+const HEDGE_COUNT := 70
+
+func _generate_hedges() -> void:
+	var rng := _seeded_rng(7)
+	for i in HEDGE_COUNT:
+		var pos := _town_pos(rng)
+		if pos == Vector2.INF or absf(pos.y - road_y(pos.x)) < 110.0:
+			continue  # off the asphalt
+		if pos.distance_to(colony_pos) < CAMP_CLEAR_R:
+			continue
+		_spawn_resource(ResourceNode.ResourceType.BUSH, pos)
 
 ## Stable ids for delta-saving: generation is deterministic, so tree order IS the identity.
 func _assign_save_ids() -> void:
@@ -606,6 +623,61 @@ func place_structure(structure_type: String, position: Vector2, player: Player) 
 		# Log player-built structures for the save file (node ref → live extras at save time).
 		placed_log.append({"t": structure_type, "node": structures_node.get_child(structures_node.get_child_count() - 1)})
 	return ok
+
+## Hammer: take a player-built structure apart and refund its FULL recipe (rearranging the base
+## should be free — fun>realism; there's nothing to exploit, you get back what you put in).
+## Only placed_log entries qualify, so the world's own stuff (den bed, bins, lamps, colony) is safe.
+## A chest spills its stash; a lit campfire is put out first so the light refcount stays balanced.
+func dismantle(node: Node2D) -> bool:
+	var idx := -1
+	for i in placed_log.size():
+		if placed_log[i]["node"] == node:
+			idx = i
+			break
+	if idx == -1 or not is_instance_valid(node):
+		return false
+	var type: String = str(placed_log[idx]["t"])
+	placed_log.remove_at(idx)
+	var pos := node.global_position
+	var chest := node as Chest
+	if chest != null:
+		for id in chest.contents:
+			GameManager.spawn_drop(pos, id, chest.contents[id])
+		var menu = GameManager.chest_menu
+		if menu != null and menu.is_open and menu.chest == chest:
+			menu.close()
+	var fire := node as Campfire
+	if fire != null and fire.is_lit:
+		fire._extinguish()
+	for r in CraftingSystem.get_all_recipes():
+		if r.result_item == type:  # farm plots have no recipe (shovel-made): nothing to refund
+			for ing in r.ingredients:
+				GameManager.spawn_drop(pos, str(ing), int(r.ingredients[ing]))
+			break
+	_dismantle_puff(pos)
+	Audio.play_sfx("dig", 0.1)
+	node.queue_free()
+	return true
+
+func _dismantle_puff(pos: Vector2) -> void:
+	var p := CPUParticles2D.new()
+	p.position = pos
+	p.one_shot = true
+	p.amount = 16
+	p.lifetime = 0.5
+	p.explosiveness = 1.0
+	p.direction = Vector2(0, -1)
+	p.spread = 80.0
+	p.initial_velocity_min = 50.0
+	p.initial_velocity_max = 120.0
+	p.gravity = Vector2(0, 320.0)
+	p.scale_amount_min = 2.0
+	p.scale_amount_max = 4.0
+	p.color = Color(0.55, 0.42, 0.28)
+	p.z_index = 5
+	structures_node.add_child(p)
+	p.finished.connect(p.queue_free)
+	p.emitting = true
 
 func _place_campfire(pos: Vector2) -> bool:
 	var c := Campfire.new(); c.position = pos; structures_node.add_child(c); return true

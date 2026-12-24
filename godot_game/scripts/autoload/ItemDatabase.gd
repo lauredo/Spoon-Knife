@@ -54,6 +54,9 @@ func _register_all_items() -> void:
 	_reg("scrap", "Sucata", ItemType.RESOURCE, 20, Color(0.65, 0.42, 0.3))
 	_reg("cloth", "Pano", ItemType.RESOURCE, 20, Color(0.85, 0.8, 0.7))
 	_reg("shiny_thing", "Coisa Brilhante", ItemType.RESOURCE, 10, Color(1.0, 0.95, 0.55))
+	# Stealth kit: eat a canned food and you keep the tin (Player.eat_item); bins hold some too.
+	# Thrown, it CLANGS across the street — see THROW_NOISE.
+	_reg("tin_can", "Lata Vazia", ItemType.RESOURCE, 10, Color(0.72, 0.74, 0.78))
 
 	# === FOOD ===
 	var berries = _reg("berries", "Frutinhas", ItemType.FOOD, 40, Color(0.85, 0.15, 0.35))
@@ -113,6 +116,12 @@ func _register_all_items() -> void:
 	var pickaxe = _reg("pickaxe", "Picareta", ItemType.TOOL, 1, Color(0.6, 0.6, 0.75))
 	pickaxe.durability = 100
 	pickaxe.damage = 15
+
+	# Dismantles YOUR structures (3 blows) and refunds the full recipe (Player._hammer_hit →
+	# WorldGenerator.dismantle) — rearranging the base is free; a chest spills its stash.
+	var hammer = _reg("hammer", "Martelo", ItemType.TOOL, 1, Color(0.62, 0.5, 0.36))
+	hammer.durability = 60
+	hammer.damage = 18
 
 	# Tilling tool: swing it on bare ground to make a farm plot (see Player._try_till). Weak weapon.
 	var shovel = _reg("shovel", "Pá", ItemType.TOOL, 1, Color(0.7, 0.72, 0.8))
@@ -181,6 +190,14 @@ func _reg(id: String, name: String, type: int, stack: int = 50, color: Color = C
 func get_item(id: String) -> ItemData:
 	return items.get(id, null)
 
+## Stealth kit: how far a thrown item's noise carries (absent = not throwable). A stone is the
+## quiet, reusable lure (it lands as a pickup); a can clangs past a container search (420) but is
+## spent. Right-click throws (see Player._try_throw / ThrownItem).
+const THROW_NOISE := {"stone": 260.0, "tin_can": 460.0}
+
+func throw_noise(id: String) -> float:
+	return float(THROW_NOISE.get(id, 0.0))
+
 ## Rich pt-BR tooltip: display name + the item's mechanical effects (UX pack — slots used to
 ## show only the name, leaving food/weapon/armor stats invisible).
 func tooltip(id: String) -> String:
@@ -202,6 +219,9 @@ func tooltip(id: String) -> String:
 		fx.append("Durabilidade %d" % it.durability)
 	if it.is_light_source:
 		fx.append("Fonte de luz")
+	var noise := throw_noise(id)
+	if noise > 0.0:
+		fx.append("Arremessável (clique dir.) — barulho %s" % ("forte" if noise >= 400.0 else "fraco"))
 	if fx.is_empty():
 		return it.display_name
 	return it.display_name + "\n" + " · ".join(fx)

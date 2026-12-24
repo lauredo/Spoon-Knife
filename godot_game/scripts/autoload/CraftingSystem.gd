@@ -26,6 +26,7 @@ func _register_recipes() -> void:
 	_add("axe", "axe", 1, {"twig": 2, "flint": 1}, "", "tools")
 	_add("pickaxe", "pickaxe", 1, {"twig": 2, "flint": 2}, "", "tools")
 	_add("shovel", "shovel", 1, {"twig": 2, "stone": 2}, "", "tools")
+	_add("hammer", "hammer", 1, {"twig": 2, "stone": 2, "rope": 1}, "", "tools")
 	# The island gate: a big mid-game project mixing forest (wood/rope) and city (cloth) loot.
 	_add("raft", "raft", 1, {"wood": 10, "rope": 4, "cloth": 3}, "workbench", "tools")
 	_add("torch", "torch", 1, {"twig": 2, "grass": 2}, "", "light")
@@ -76,12 +77,20 @@ func get_all_recipes() -> Array:
 func can_craft(recipe: Recipe, inventory: Dictionary, near_structures: Array) -> bool:
 	if recipe.requires_structure != "" and not recipe.requires_structure in near_structures:
 		return false
+	if result_would_overflow(recipe, inventory):
+		return false
 	for item_id in recipe.ingredients:
 		var required: int = recipe.ingredients[item_id]
 		var have: int = inventory.get(item_id, 0)
 		if have < required:
 			return false
 	return true
+
+## True when the result wouldn't fit its max_stack. apply_craft caps the stack, so crafting a 2nd
+## axe/torch (max 1) used to EAT the ingredients and give nothing — now it's simply not craftable.
+func result_would_overflow(recipe: Recipe, inventory: Dictionary) -> bool:
+	var data = ItemDatabase.get_item(recipe.result_item)
+	return data != null and int(inventory.get(recipe.result_item, 0)) + recipe.result_amount > data.max_stack
 
 func apply_craft(recipe: Recipe, inventory: Dictionary) -> Dictionary:
 	var result := inventory.duplicate()

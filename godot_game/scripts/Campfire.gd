@@ -112,6 +112,12 @@ func interact(player: Player) -> void:
 		player.inventory.remove_item("charcoal", 1)
 		_add_fuel(540.0, "Carvão")
 
+func interact_hint(player: Player) -> String:
+	var has_fuel := player.inventory.has_item("wood") or player.inventory.has_item("charcoal")
+	if not is_lit:
+		return "Acender (gasta 1 madeira)" if has_fuel else "Acender — precisa de madeira"
+	return "Pôr lenha" if has_fuel else ""
+
 func _add_fuel(seconds: float, fuel_name: String) -> void:
 	fuel_timer += seconds
 	if not is_lit:

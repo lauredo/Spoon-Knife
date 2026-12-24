@@ -84,9 +84,18 @@ func _process(delta: float) -> void:
 
 func pickup(player: Player) -> void:
 	var added := player.inventory.add_item(item_id, amount)
-	if added > 0:
-		Audio.play_sfx("pickup")
-		queue_free()
+	if added <= 0:
+		return
+	Audio.play_sfx("pickup")
+	if added < amount:
+		amount -= added  # the stack only had room for part: the rest stays on the ground
+		return           # (it used to vanish with the drop)
+	queue_free()
+
+func interact_hint(_player: Player) -> String:
+	var data = ItemDatabase.get_item(item_id)
+	var nm: String = data.display_name if data else item_id
+	return "Pegar %s" % nm + (" ×%d" % amount if amount > 1 else "")
 
 ## Picked up by pressing INTERACT (E) while near it — routed through the player's interactable
 ## system, exactly like harvesting a grass tuft. Loot is never auto-collected; it waits on the

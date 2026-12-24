@@ -47,6 +47,37 @@ var _place_show: bool = false
 var _place_target: Vector2 = Vector2.ZERO
 var _place_valid: bool = false
 
+# Stealth kit (GDD "foge, se esconde, distrai"): Q hides in a street bin / bush, right-click throws
+# a stone or empty can whose noise lures humans. See the "Stealth kit" section below.
+const THROW_RANGE := 360.0
+const THROW_COOLDOWN := 0.7
+const HIDE_PROMPT_RANGE := 700.0  # "[Q] Esconder" only shows with a human around — no forest spam
+var is_hidden := false
+var hide_spot: Node2D = null
+var _hide_exit_pos := Vector2.ZERO
+var _throw_cd := 0.0
+var _no_throw_warn := 0.0
+var _prompt_spot: Node2D = null
+var _prompt_timer := 0.0
+var _blink := 0.0
+
+# Playtest 2026-11 pass: contextual "[E] …" prompts, hold-to-act (attack AND gather), auto-aim,
+# swing feel (lunge + hit shake instead of the old detached yellow arc), hammer dismantling.
+const AUTO_AIM_MOB := 95.0      # a mob this close gets the swing even if you face elsewhere
+const AUTO_AIM_NODE := 72.0     # trees/rocks (and, holding the hammer, your own structures)
+const HAMMER_HITS := 3          # dismantling takes a few blows — no one-click base wipes
+const HAMMER_REACH := 70.0
+var _e_target: Node2D = null    # what E would act on right now (cached, drawn as a prompt)
+var _e_hint := ""
+var _e_timer := 0.0
+var _gather_repeat := 0.0
+var _prompt_node: Node2D = null # draws prompts ABOVE the Y-sorted world (trees can't hide them)
+var _sprite_base_pos := Vector2.ZERO
+var _lunge := 0.0
+var _cam: Camera2D = null
+var _shake := 0.0
+var _hammer_target: Node2D = null
+
 var sprite: AnimatedSprite2D = null
 var axe_sprite: Sprite2D = null      # held tool/weapon overlay in the raccoon's paw
 var torch_light: PointLight2D = null # glow around the raccoon while a light source is equipped
@@ -106,6 +137,12 @@ func _ready() -> void:
 	torch_light.enabled = false
 	add_child(torch_light)
 
+	_prompt_node = Node2D.new()
+	_prompt_node.name = "Prompts"
+	_prompt_node.z_index = 60
+	_prompt_node.draw.connect(_draw_prompts)
+	add_child(_prompt_node)
+
 	# Start with an axe equipped so the player can chop trees from the get-go (still craftable).
 	inventory.add_item("axe", 1)
 	inventory.equip_slot(0)
@@ -133,6 +170,7 @@ func _setup_sprite() -> void:
 	var s := 60.0 / float(tex.get_height())
 	sprite.scale = Vector2(s, s)
 	sprite.position.y = 16.0 - tex.get_height() * s * 0.5  # bottom (feet) near the body base
+	_sprite_base_pos = sprite.position
 	add_child(sprite)
 	sprite.play("idle_se")
 
@@ -203,6 +241,9 @@ func _physics_process(delta: float) -> void:
 		_tick_sleep()
 		return
 	_handle_timers(delta)
+	if is_hidden:
+		_tick_hidden(delta)
+		return
 	_update_sailing()
 	_handle_input(delta)
 	_handle_movement(delta)
@@ -211,6 +252,9 @@ func _physics_process(delta: float) -> void:
 	_update_sprite()
 	_update_axe()
 	_update_placement()
+	_update_hide_prompt(delta)
+	_update_interact_prompt(delta)
+	_tick_feel(delta)
 	queue_redraw()
 
 # ── Sleep (S5) — time runs 4x while asleep; the night is LIVED, not skipped ─────────────────
@@ -271,9 +315,170 @@ func set_indoors(inside: bool) -> void:
 	_indoor_refs = maxi(0, _indoor_refs + (1 if inside else -1))
 	stats.indoors = _indoor_refs > 0
 
+# ── Stealth kit: hiding spots + thrown lures ─────────────────────────────────────────────────
+# Hiding fools HUMAN eyes only (HumanNPC._can_see) — animals still smell you, and any hit pulls you
+# out. The counterplay lives in HumanNPC: whoever SAW you dive in comes and yanks you out, and a
+# manhunt (high heat) pokes nearby bins at random. Hunger/energy/night keep ticking — no free bunker.
+
+func _try_hide() -> void:
+	if is_sailing or is_swimming or is_dodging:
+		return
+	var spot := _nearest_hide_spot()
+	if spot == null:
+		_notify("Nada para se esconder aqui — procure uma lixeira ou um arbusto", 2.5)
+		return
+	enter_hiding(spot)
+
+## Nearest bin/bush in interact reach (spots implement is_hide_spot(): LootContainer, ResourceNode).
+func _nearest_hide_spot() -> Node2D:
+	var best: Node2D = null
+	var best_d := INF
+	for obj in nearby_interactables:
+		if not is_instance_valid(obj) or not obj.has_method("is_hide_spot") or not obj.is_hide_spot():
+			continue
+		var d := global_position.distance_to((obj as Node2D).global_position)
+		if d < best_d:
+			best_d = d
+			best = obj
+	return best
+
+func enter_hiding(spot: Node2D) -> void:
+	is_hidden = true
+	hide_spot = spot
+	_hide_exit_pos = global_position
+	global_position = spot.global_position + Vector2(0.0, 1.0)  # a hair below: Y-sort puts the eyes on top
+	velocity = Vector2.ZERO
+	is_moving = false
+	is_attacking = false
+	_prompt_spot = null
+	_blink = randf_range(1.5, 3.5)
+	if sprite:
+		sprite.visible = false
+	if axe_sprite:
+		axe_sprite.visible = false
+	Audio.play_sfx("dig", 0.2, -6.0)
+	_tell_humans_hid(spot)
+	if not GameManager.hide_taught:
+		GameManager.hide_taught = true
+		_notify("🫣 Escondido! Humanos não te veem aqui — mas bicho tem faro, e quem te VIU entrar vem te tirar. [Q] sai", 5.5)
+
+## pulled = a human found you and dragged you out (HumanNPC._search_hiding_spot).
+func leave_hiding(pulled: bool = false) -> void:
+	if not is_hidden:
+		return
+	is_hidden = false
+	hide_spot = null
+	global_position = _hide_exit_pos
+	if sprite:
+		sprite.visible = true
+	Audio.play_sfx("dig", 0.2, -6.0)
+	if pulled:
+		hit_flash = 1.0
+		_notify("😱 Te arrancaram do esconderijo!", 3.0)
+
+## While hidden you can't move or swing — only peek, switch items, and throw (luring them away
+## from inside the bin is the signature combo). Any move key, Q, E or Space climbs out.
+func _tick_hidden(delta: float) -> void:
+	velocity = Vector2.ZERO
+	if not is_instance_valid(hide_spot) or not hide_spot.is_hide_spot():
+		leave_hiding()  # the bush got smashed / the spot is gone
+		return
+	for act in ["hide", "interact", "dodge", "move_left", "move_right", "move_up", "move_down"]:
+		if Input.is_action_just_pressed(act):
+			leave_hiding()
+			return
+	var blocked_by_ui: bool = GameManager.is_menu_open() or get_viewport().gui_get_hovered_control() != null
+	if Input.is_action_just_pressed("throw") and not blocked_by_ui:
+		_try_throw()
+	_handle_hotbar_input()
+	_check_light()
+	_tick_torch(delta)
+	_blink -= delta
+	if _blink < -0.13:
+		_blink = randf_range(2.0, 4.5)
+	queue_redraw()
+
+func _tell_humans_hid(spot: Node2D) -> void:
+	var mobs = GameManager.world.get_node_or_null("Mobs") if GameManager.world else null
+	if mobs == null:
+		return
+	for m in mobs.get_children():
+		if m is HumanNPC and m.global_position.distance_to(global_position) < 600.0:
+			m.on_player_hid(self, spot)
+
+## Throw the equipped throwable, else a stone, else a can — toward the mouse, clamped to range.
+func _try_throw() -> void:
+	if _throw_cd > 0.0:
+		return
+	var id := _pick_throwable()
+	if id == "":
+		if _no_throw_warn <= 0.0:
+			_no_throw_warn = 3.0
+			_notify("Nada para arremessar — junte pedras ou latas vazias", 2.5)
+		return
+	var to_vec := get_global_mouse_position() - global_position
+	if to_vec.length() < 40.0:
+		to_vec = facing * 40.0  # clicked on yourself: just drop it ahead
+	elif to_vec.length() > THROW_RANGE:
+		to_vec = to_vec.normalized() * THROW_RANGE
+	if GameManager.world == null or not inventory.remove_item(id, 1):
+		return
+	_throw_cd = THROW_COOLDOWN
+	stats.spend_energy(PlayerStats.ENERGY_ATTACK_COST)
+	if not is_hidden:
+		facing = to_vec.normalized()
+	var t := ThrownItem.new()
+	t.setup(id, global_position, global_position + to_vec)
+	GameManager.world.add_child(t)
+	Audio.play_sfx("attack", 0.15, -4.0)
+
+func _pick_throwable() -> String:
+	var eq := inventory.get_equipped_item()
+	if ItemDatabase.throw_noise(eq) > 0.0 and inventory.has_item(eq):
+		return eq
+	for id in ["stone", "tin_can"]:
+		if inventory.has_item(id):
+			return id
+	return ""
+
+## The "[Q] Esconder" prompt over the nearest spot — only by day with a human nearby, so the
+## forest's hundreds of bushes don't spam it. Polled, not per-frame.
+func _update_hide_prompt(delta: float) -> void:
+	_prompt_timer -= delta
+	if _prompt_timer > 0.0:
+		return
+	_prompt_timer = 0.3
+	_prompt_spot = null
+	if stats == null or not stats.is_day or is_sailing or is_swimming:
+		return
+	var spot := _nearest_hide_spot()
+	if spot != null and _human_nearby(HIDE_PROMPT_RANGE):
+		_prompt_spot = spot
+
+func _human_nearby(radius: float) -> bool:
+	var mobs = GameManager.world.get_node_or_null("Mobs") if GameManager.world else null
+	if mobs == null:
+		return false
+	for m in mobs.get_children():
+		if m is HumanNPC and not m._sleeping and not m.is_dead and m.global_position.distance_to(global_position) < radius:
+			return true
+	return false
+
+## Where the save should put you: never inside the bin (a load would depenetrate you off it).
+func save_position() -> Vector2:
+	return _hide_exit_pos if is_hidden else global_position
+
+func _notify(msg: String, dur: float = 3.0) -> void:
+	if GameManager.hud and GameManager.hud.has_method("show_notification"):
+		GameManager.hud.show_notification(msg, dur)
+
 func _handle_timers(delta: float) -> void:
 	if attack_timer > 0.0:
 		attack_timer -= delta
+	if _throw_cd > 0.0:
+		_throw_cd -= delta
+	if _no_throw_warn > 0.0:
+		_no_throw_warn -= delta
 	if dodge_cooldown > 0.0:
 		dodge_cooldown -= delta
 	if hit_flash > 0.0:
@@ -291,15 +496,31 @@ func _handle_input(delta: float) -> void:
 	# selecting items, not attacking — so don't swing when a menu is open or the cursor is over
 	# any HUD control. (The world Background is MOUSE_FILTER_IGNORE, so world clicks still attack.)
 	var blocked_by_ui: bool = GameManager.is_menu_open() or get_viewport().gui_get_hovered_control() != null
-	if Input.is_action_just_pressed("attack") and attack_timer <= 0.0 and not is_dodging and not blocked_by_ui:
-		_perform_attack()
+	# Hold = keep acting (playtest: "deixar apertado faz o evento que estiver perto"). The press
+	# always swings; holding repeats at the swing cadence but only while something is in reach.
+	if Input.is_action_pressed("attack") and attack_timer <= 0.0 and not is_dodging and not blocked_by_ui:
+		_perform_attack(not Input.is_action_just_pressed("attack"))
 	if Input.is_action_just_pressed("dodge") and dodge_cooldown <= 0.0 and not is_dodging:
 		_start_dodge()
 	if Input.is_action_just_pressed("interact"):
 		_try_interact()
+		_gather_repeat = 0.3
+	elif Input.is_action_pressed("interact"):
+		# Holding E keeps GATHERING (drops, grass, berries) — never re-toggles menus or burns fuel.
+		_gather_repeat -= delta
+		if _gather_repeat <= 0.0:
+			_gather_repeat = 0.2
+			_try_interact(true)
+	if Input.is_action_just_pressed("hide"):
+		_try_hide()
+	if Input.is_action_just_pressed("throw") and not is_dodging and not blocked_by_ui:
+		_try_throw()
+	_handle_hotbar_input()
+
+func _handle_hotbar_input() -> void:
 	if Input.is_action_just_pressed("next_item"):
 		inventory.cycle_hotbar()
-	for i in 6:
+	for i in Inventory.HOTBAR_SIZE:
 		if Input.is_action_just_pressed("slot_%d" % (i + 1)):
 			inventory.equip_slot(i)
 
@@ -336,20 +557,41 @@ func _start_dodge() -> void:
 	dodge_timer = DODGE_DURATION
 	dodge_cooldown = DODGE_COOLDOWN
 
-func _perform_attack() -> void:
+## repeat = the button is being HELD (not a fresh press): only swing when something is in reach,
+## so holding near nothing doesn't whoosh the air and burn energy.
+func _perform_attack(repeat: bool = false) -> void:
 	var equipped_id := inventory.get_equipped_item()
 	var item_data = ItemDatabase.get_item(equipped_id) if equipped_id != "" else null
 
 	# Holding a structure item: left-click PLACES it on the snapped grid cell instead of swinging.
 	if item_data and item_data.type == ItemDatabase.ItemType.STRUCTURE:
-		_try_place_structure(equipped_id)
+		if not repeat:  # one placement per click — holding must not carpet the floor with beds
+			_try_place_structure(equipped_id)
 		return
+
+	# Hammer: dismantle YOUR structures (refund). Holding keeps hitting the SAME one only — it
+	# never auto-hops to the next building, so a held button can't wipe a whole base.
+	if equipped_id == "hammer":
+		var st := _hammer_pick(repeat)
+		if st != null:
+			_face(st.global_position)
+			_swing_feedback()
+			attack_timer = ATTACK_COOLDOWN
+			_hammer_hit(st)
+			return
+		if repeat:
+			return
+
+	# Auto-aim: face the best thing in reach before swinging (mobs first, then trees/rocks).
+	var aim := _auto_target()
+	if aim == null and repeat:
+		return
+	if aim != null:
+		_face(aim.global_position)
 
 	attack_timer = ATTACK_COOLDOWN * (1.35 if stats.is_exhausted() else 1.0)  # tired = sluggish swings
 	stats.spend_energy(PlayerStats.ENERGY_ATTACK_COST)
-	is_attacking = true
-	axe_swing = 1.0  # kick off the held-tool chop arc
-	Audio.play_sfx("attack", 0.1)
+	_swing_feedback()
 
 	var damage := BASE_DAMAGE
 	if item_data and (item_data.type == ItemDatabase.ItemType.WEAPON or item_data.type == ItemDatabase.ItemType.TOOL):
@@ -383,22 +625,24 @@ func _perform_attack() -> void:
 	chop_query.shape = chop_shape
 	chop_query.transform = Transform2D(0.0, global_position + facing * CHOP_OFFSET)
 	chop_query.collision_mask = 8  # resources layer
-	var best_node: ResourceNode = null
+	var best_node: ResourceNode = aim as ResourceNode  # auto-aimed node: chop it directly
 	var best_dist := INF
-	for res in space.intersect_shape(chop_query, 8):
-		var node := res.collider as ResourceNode
-		if node == null or node.resource_type == ResourceNode.ResourceType.GRASS_TUFT:
-			continue
-		var d := global_position.distance_to(node.global_position)
-		if d < best_dist:
-			best_dist = d
-			best_node = node
+	if best_node == null:
+		for res in space.intersect_shape(chop_query, 8):
+			var node := res.collider as ResourceNode
+			if node == null or node.resource_type == ResourceNode.ResourceType.GRASS_TUFT:
+				continue
+			var d := global_position.distance_to(node.global_position)
+			if d < best_dist:
+				best_dist = d
+				best_node = node
 	if best_node != null:
 		best_node.chop(self)
 		struck = true
 
 	if struck:
 		Audio.play_sfx("hit", 0.12)
+		_shake = 0.12  # a tiny hit-shake: the blow lands somewhere
 
 	# Shovel on bare ground (no mob, no resource in front) tills a new farm plot.
 	if equipped_id == "shovel" and best_node == null and not struck:
@@ -407,6 +651,105 @@ func _perform_attack() -> void:
 	await get_tree().create_timer(0.18).timeout
 	is_attacking = false
 	queue_redraw()
+
+## The swing itself: sprite attack frames + held-tool arc + a short LUNGE toward the target.
+## (Replaced the big flat yellow arc drawn 65px away — playtest: "a animação de ataque achei ruim".)
+func _swing_feedback() -> void:
+	is_attacking = true
+	axe_swing = 1.0
+	_lunge = 1.0
+	Audio.play_sfx("attack", 0.1)
+	get_tree().create_timer(0.18).timeout.connect(func() -> void: is_attacking = false)
+
+func _face(target: Vector2) -> void:
+	var v := target - global_position
+	if v.length() > 1.0:
+		facing = v.normalized()
+
+## Lunge (sprite slides ~5px toward the swing and back) + camera hit-shake, both decaying fast.
+func _tick_feel(delta: float) -> void:
+	if sprite:
+		_lunge = maxf(0.0, _lunge - delta * 6.0)
+		sprite.position = _sprite_base_pos + facing * 5.0 * sin(_lunge * PI)
+	if _cam == null:
+		for c in get_children():
+			if c is Camera2D:
+				_cam = c
+	if _cam:
+		if _shake > 0.0:
+			_shake = maxf(0.0, _shake - delta)
+			_cam.offset = Vector2(randf_range(-1, 1), randf_range(-1, 1)) * 2.5 * (_shake / 0.12)
+		elif _cam.offset != Vector2.ZERO:
+			_cam.offset = Vector2.ZERO
+
+## Best thing to swing at: the nearest hostile-able mob in reach, else the nearest tree/rock.
+## Never auto-aims at humans or colony raccoons (hitting those must be a deliberate aim), and
+## skips bushes (they're cover and berries — E picks them; face one to break it on purpose).
+func _auto_target() -> Node2D:
+	var best: Node2D = null
+	var best_d := AUTO_AIM_MOB
+	var mobs = GameManager.world.get_node_or_null("Mobs") if GameManager.world else null
+	if mobs:
+		for m in mobs.get_children():
+			if not (m is MobBase) or m.is_dead or not m.visible or m is HumanNPC or m is ColonyRaccoon:
+				continue
+			var d: float = global_position.distance_to(m.global_position)
+			if d < best_d:
+				best_d = d
+				best = m
+	if best != null:
+		return best
+	best_d = AUTO_AIM_NODE
+	for obj in nearby_interactables:
+		if not is_instance_valid(obj):
+			continue
+		var rn := obj as ResourceNode
+		if rn == null or rn.is_depleted:
+			continue
+		if rn.resource_type != ResourceNode.ResourceType.TREE and rn.resource_type != ResourceNode.ResourceType.ROCK:
+			continue
+		var d := global_position.distance_to(rn.global_position)
+		if d < best_d:
+			best_d = d
+			best = rn
+	return best
+
+# ── Hammer: dismantle your own structures for a full refund ─────────────────────────────────
+
+func _hammer_pick(repeat: bool) -> Node2D:
+	if repeat:
+		return _hammer_target if is_instance_valid(_hammer_target) else null
+	var wg := _world_gen()
+	if wg == null:
+		return null
+	var best: Node2D = null
+	var best_d := HAMMER_REACH
+	for e in wg.placed_log:
+		var n = e["node"]
+		if n == null or not is_instance_valid(n):
+			continue
+		var d: float = global_position.distance_to(n.global_position)
+		if d < best_d:
+			best_d = d
+			best = n
+	_hammer_target = best
+	return best
+
+func _hammer_hit(st: Node2D) -> void:
+	var hits: int = int(st.get_meta("dismantle_hits", 0)) + 1
+	Audio.play_sfx("hit", 0.15)
+	_shake = 0.12
+	inventory.use_durability("hammer", 1)
+	var tw := st.create_tween()  # the structure jolts with each blow
+	tw.tween_property(st, "position", st.position + Vector2(randf_range(-3, 3), -2), 0.04)
+	tw.tween_property(st, "position", st.position, 0.06)
+	if hits < HAMMER_HITS:
+		st.set_meta("dismantle_hits", hits)
+		return
+	var wg := _world_gen()
+	if wg and wg.dismantle(st):
+		_hammer_target = null
+
 
 ## Shovel: swing at bare ground to till a new farm plot just in front of the player (unless one is
 ## already there). The plot is then planted with seeds via E — see FarmPlot.interact.
@@ -498,27 +841,71 @@ func _spawn_dirt_puff(pos: Vector2) -> void:
 	p.finished.connect(p.queue_free)
 	p.emitting = true
 
-func _try_interact() -> void:
-	if nearby_interactables.is_empty():
-		return
-	# Interact (E) only PICKS grass tufts from the ground and operates structures (chest, campfire).
-	# Trees, rocks and bushes are harvested with the attack button now.
-	var closest: Node = null
-	var closest_dist := INF
+## gather_only = held E: only things you COLLECT (drops, grass, berries) — repeating a toggle
+## (chest/trade/quest menus) or the campfire refuel would be a disaster.
+func _try_interact(gather_only: bool = false) -> void:
+	var target := _interact_target(gather_only)
+	if target != null:
+		target.interact(self)
+		_e_timer = 0.0  # refresh the prompt right away (the berries are gone, the chest opened…)
+
+## What E acts on: the closest interactable, preferring ones that have something to DO (a
+## searched bin or picked bush loses to the drop lying next to it). Trees/rocks are attack-only.
+func _interact_target(gather_only: bool = false) -> Node2D:
+	var best: Node2D = null
+	var best_score := INF
 	for obj in nearby_interactables:
-		if not is_instance_valid(obj):
+		if not is_instance_valid(obj) or not obj.has_method("interact"):
 			continue
-		# E works on grass (pluck) and bushes (pick the berries, bush survives). Trees and rocks
-		# are attack-only.
 		var rn := obj as ResourceNode
 		if rn != null and rn.resource_type != ResourceNode.ResourceType.GRASS_TUFT and rn.resource_type != ResourceNode.ResourceType.BUSH:
 			continue
-		var d := global_position.distance_to(obj.global_position)
-		if d < closest_dist:
-			closest_dist = d
-			closest = obj
-	if closest and closest.has_method("interact"):
-		closest.interact(self)
+		if gather_only and rn == null and not (obj is DropItem):
+			continue
+		var hint: String = obj.interact_hint(self) if obj.has_method("interact_hint") else "Interagir"
+		if gather_only and hint == "":
+			continue
+		var score := global_position.distance_to(obj.global_position) + (1000.0 if hint == "" else 0.0)
+		if score < best_score:
+			best_score = score
+			best = obj
+	return best
+
+## Polls the E target ~10x/s and caches its "[E] …" text for _draw_prompts.
+func _update_interact_prompt(delta: float) -> void:
+	_e_timer -= delta
+	if _e_timer > 0.0:
+		_prompt_node.queue_redraw()
+		return
+	_e_timer = 0.1
+	_e_target = _interact_target()
+	_e_hint = ""
+	if _e_target != null:
+		_e_hint = _e_target.interact_hint(self) if _e_target.has_method("interact_hint") else "Interagir"
+	_prompt_node.queue_redraw()
+
+## Prompts ride a z=60 child so trees/buildings drawn later in the Y-sort can't cover them.
+## E and Q over the same bin merge into one line.
+func _draw_prompts() -> void:
+	if is_hidden or is_sleeping or GameManager.is_menu_open():
+		return
+	var e_ok := _e_target != null and is_instance_valid(_e_target) and _e_hint != ""
+	var q_ok := _prompt_spot != null and is_instance_valid(_prompt_spot)
+	if e_ok:
+		var text := "[E] " + _e_hint
+		if q_ok and _prompt_spot == _e_target:
+			text += "   [Q] Esconder"
+			q_ok = false
+		_prompt_label(_e_target.global_position - global_position + Vector2(0.0, -40.0), text)
+	if q_ok:
+		_prompt_label(_prompt_spot.global_position - global_position + Vector2(0.0, -40.0), "[Q] Esconder")
+
+func _prompt_label(center: Vector2, text: String) -> void:
+	var font := ThemeDB.fallback_font
+	var w := font.get_string_size(text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12).x
+	var pos := center - Vector2(w * 0.5, 0.0)
+	_prompt_node.draw_rect(Rect2(pos + Vector2(-5.0, -13.0), Vector2(w + 10.0, 18.0)), Color(0.05, 0.05, 0.06, 0.62))
+	_prompt_node.draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, 12, Color(1.0, 0.96, 0.82))
 
 func _on_interactable_entered(body: Node) -> void:
 	if not body in nearby_interactables:
@@ -619,6 +1006,8 @@ func _tick_torch(delta: float) -> void:
 func take_damage(amount: float, attacker: Node = null) -> void:
 	if is_sleeping:
 		wake_up()  # getting hit ends the nap — the 4x night can bite (shadows, blood moon)
+	if is_hidden:
+		leave_hiding()  # a bite flushes you out of the bin (animals smell you — hiding is vs eyes)
 	if stats.invincible:
 		return  # i-frames (dodge/god): no damage, no flinch — and NO armor wear (it used to
 		        # grind durability on every dodged hit, punishing exactly the skilled play)
@@ -656,6 +1045,8 @@ func eat_item(item_id: String) -> bool:
 	if not stats.eat(item_id):
 		return false
 	inventory.remove_item(item_id, 1)
+	if item_id == "canned_food" and inventory.add_item("tin_can", 1) == 0:
+		GameManager.spawn_drop(global_position, "tin_can", 1)  # you keep the tin: a stealth lure
 	return true
 
 func get_attack_damage() -> int:
@@ -666,6 +1057,11 @@ func get_attack_damage() -> int:
 	return BASE_DAMAGE
 
 func _draw() -> void:
+	if is_hidden:
+		_draw_hidden()
+		return
+	# ([E]/[Q] prompts are drawn by _draw_prompts on the z=60 Prompts child.)
+
 	# Procedural body only when there is no sprite (fallback).
 	if sprite == null:
 		var base_color := Color(0.35, 0.55, 0.9)
@@ -695,10 +1091,6 @@ func _draw() -> void:
 
 	# (Equipped tool/weapon is now a real Sprite2D overlay in the paw — see _update_axe.)
 
-	# Attack arc
-	if is_attacking:
-		var attack_angle := atan2(facing.y, facing.x)
-		draw_arc(Vector2.ZERO, ATTACK_RADIUS, attack_angle - 0.6, attack_angle + 0.6, 16, Color(1.0, 0.8, 0.2, 0.45), 8.0)
 
 	# Direction arrow (fallback body only)
 	if sprite == null:
@@ -717,3 +1109,23 @@ func _draw() -> void:
 		var rect := Rect2(g - Vector2(GRID * 0.5, GRID * 0.5), Vector2(GRID, GRID))
 		draw_rect(rect, Color(gc.r, gc.g, gc.b, 0.22))
 		draw_rect(rect, Color(gc.r, gc.g, gc.b, 0.85), false, 2.0)
+
+## Hidden: only the bandit mask and two eyes peek out of the bin/bush (pupils follow the mouse —
+## you're watching them), with an occasional blink. Cute first, readable second.
+func _draw_hidden() -> void:
+	var y := -17.0 if hide_spot is LootContainer else -12.0
+	draw_rect(Rect2(-10.0, y - 3.5, 20.0, 7.0), Color(0.12, 0.1, 0.1, 0.92))
+	if _blink < 0.0:
+		draw_line(Vector2(-6.0, y), Vector2(-2.0, y), Color(0.95, 0.9, 0.7), 1.5)
+		draw_line(Vector2(2.0, y), Vector2(6.0, y), Color(0.95, 0.9, 0.7), 1.5)
+	else:
+		var look := get_local_mouse_position().normalized() * 0.9
+		for ex: float in [-4.0, 4.0]:
+			draw_circle(Vector2(ex, y), 2.3, Color(1.0, 0.95, 0.72))
+			draw_circle(Vector2(ex, y) + look, 1.1, Color(0.05, 0.05, 0.08))
+	_draw_label(Vector2(-52.0, y - 16.0), "[Q] Sair  ·  [Clique dir.] Arremessar", 10, 0.7)
+
+func _draw_label(pos: Vector2, text: String, size: int = 12, alpha: float = 0.9) -> void:
+	var font := ThemeDB.fallback_font
+	draw_string(font, pos + Vector2(1.0, 1.0), text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(0.0, 0.0, 0.0, alpha * 0.8))
+	draw_string(font, pos, text, HORIZONTAL_ALIGNMENT_LEFT, -1, size, Color(1.0, 1.0, 0.92, alpha))

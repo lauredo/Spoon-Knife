@@ -20,6 +20,10 @@ func get_structure_type() -> String:
 func interact(player: Player) -> void:
 	player.start_sleeping(self)
 
+## Contextual "[E] …" prompt text (drawn by Player._draw over the current E target).
+func interact_hint(_player: Player) -> String:
+	return "Dormir (recupera energia)"
+
 func _draw() -> void:
 	# Patchwork rag mattress + a lighter pillow, scrappy raccoon-den style.
 	var cloth := Color(0.62, 0.5, 0.38)
@@ -28,5 +32,4 @@ func _draw() -> void:
 	draw_rect(Rect2(-19, -9, 14, 10), Color(0.82, 0.76, 0.64))          # pillow
 	draw_rect(Rect2(2, -2, 12, 9), cloth.darkened(0.15))                # patch
 	draw_line(Vector2(-2, 6), Vector2(6, 6), cloth.darkened(0.4), 1.5)  # stitch
-	var font := ThemeDB.fallback_font
-	draw_string(font, Vector2(-24, -20), "[E] Dormir", HORIZONTAL_ALIGNMENT_LEFT, -1, 10, Color(0.95, 0.9, 0.6, 0.85))
+	# (The "[E] Dormir" label is now the contextual prompt — Player draws it when you're close.)

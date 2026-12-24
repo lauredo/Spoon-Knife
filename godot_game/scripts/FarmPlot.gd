@@ -57,6 +57,14 @@ func interact(player: Player) -> void:
 		State.GROWING:
 			_notify("Crescendo...")
 
+func interact_hint(player: Player) -> String:
+	match state:
+		State.EMPTY:
+			return "Plantar semente" if player.inventory.has_item("seeds") else "Plantar — precisa de sementes"
+		State.READY:
+			return "Colher cenouras"
+	return ""  # growing: nothing to do yet
+
 func _notify(msg: String) -> void:
 	if GameManager.hud and GameManager.hud.has_method("show_notification"):
 		GameManager.hud.show_notification(msg)

@@ -2,8 +2,9 @@ class_name Workbench
 extends StaticBody2D
 
 ## A crafting station. Just like the campfire gates cooking, standing near a workbench unlocks the
-## "armor" recipes (they declare requires_structure = "workbench", checked by
-## GameManager.get_nearby_structures). No interaction needed — its presence nearby is enough.
+## "armor" recipes + the raft (they declare requires_structure = "workbench", checked by
+## GameManager.get_nearby_structures). Its presence nearby is enough; E is a shortcut that opens
+## the crafting menu (playtest: players didn't realise the bench was where the raft gets built).
 
 func _ready() -> void:
 	collision_layer = 32  # structures: player bumps it; the nearby-structure scan picks it up
@@ -18,6 +19,18 @@ func _ready() -> void:
 
 func get_structure_type() -> String:
 	return "workbench"
+
+func interact(_player: Player) -> void:
+	var menu = GameManager.crafting_menu
+	if menu == null:
+		return
+	if menu.is_open:
+		menu.hide_menu()
+	else:
+		menu.show_menu()
+
+func interact_hint(_player: Player) -> String:
+	return "Criar na bancada (armaduras, balsa)"
 
 func _draw() -> void:
 	# Procedural carpenter's bench: a thick wooden top on four legs, a plank and a saw blade.
