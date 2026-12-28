@@ -1,0 +1,12 @@
+GUAXININS: 3 NOITES
+
+1. Extraia a pasta inteira (nao abra de dentro do zip).
+2. Abra a Steam e entre na sua conta.
+3. Abra Guaxinins.exe.
+   Se o Windows avisar "protegeu o computador", e porque o jogo ainda nao
+   tem assinatura digital paga: clique em "Mais informacoes" e "Executar assim mesmo".
+
+Para jogar junto: um cria a sala e passa o codigo de 5 letras. Os outros digitam e entram.
+Na Steam aparece "Spacewar": e o aplicativo de testes que o jogo usa por enquanto.
+
+WASD andar | Espaco esquivar | Q R F skills | E usar | Esc menu e volume

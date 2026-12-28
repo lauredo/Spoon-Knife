@@ -34,8 +34,20 @@ Textos, custos e recargas em `data.gd` (CLASSES); efeitos em `combat.gd`.
 WASD andar · Espaço esquivar · Q, R, F skills (ou botões do mouse) · E usar · 1/2/3 escolher carta · Esc menu. Controle: analógico, A esquiva, X usa, LB, RB e Y skills.
 
 ## Online
-Um cria a sala e passa o endereço. Mesma rede funciona direto. Pela internet é preciso abrir a porta
-24817/UDP ou usar uma VPN de jogo. Próximo passo natural: código de sala (Steam ou servidor de ponte).
+**Com a Steam aberta:** quem cria a sala recebe um código de 5 letras; os outros digitam e entram. A Steam
+encontra a sala e faz a ponte, sem mexer em roteador (`rooms.gd`). Enquanto o jogo não tem número próprio na
+Steam, usa o 480 (aparece como "Spacewar"). **Sem Steam:** pelo endereço, na mesma rede.
+
+`Net.VERSION` precisa subir sempre que regras ou rede mudarem: quem tem outra versão não entra.
+
+## Executável
+Cada envio para a `main` que mexa nesta pasta gera e publica o Windows sozinho
+(`.github/workflows/guaxinins.yml`), sempre no mesmo link:
+https://github.com/lauredo/Spoon-Knife/releases/download/guaxinins/Guaxinins.zip
+
+Para testar no próprio PC não precisa dele: o `Jogar.bat` abre sempre o código atual.
+
+Plugin da Steam: GodotSteam GDExtension 4.24 (MIT), só a parte de Windows, em `addons/`.
 
 ## Código
 | Arquivo | Papel |
@@ -56,4 +68,4 @@ A partitura e os instrumentos estão em `tools/audio.js` (Node, sem dependência
 `node tools/audio.js pasta_wav` e depois `godot --headless --path . -s res://tools/import_audio.gd -- pasta_wav`.
 
 ## Testes
-Depois do `--`: `--solo`, `--host=N`, `--join=IP`, `--bot` (joga sozinho), `--cls=black`, `--speed=X`, `--save=nome` (não toca no save real).
+Depois do `--`: `--solo`, `--host=N`, `--sala=N` (pela Steam), `--join=IP ou código`, `--sem-steam`, `--bot` (joga sozinho), `--cls=black`, `--speed=X`, `--save=nome` (não toca no save real).

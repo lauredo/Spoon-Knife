@@ -1078,13 +1078,18 @@ func _send_team() -> void:
 	var bf := -1.0
 	if _boss != null and not _boss.dead:
 		bf = _boss.hp / _boss.max_hp
-	_team.rpc(clock, day, night, bf, rows)
+	_team_n += 1
+	_team.rpc(_team_n, clock, day, night, bf, rows)
 
-@rpc("authority", "call_local", "unreliable_ordered", 2)
-func _team(c: float, dy: int, n: bool, bf: float, rows: Array) -> void:
+var _team_n := 0
+@rpc("authority", "call_local", "unreliable", 2)
+func _team(seq: int, c: float, dy: int, n: bool, bf: float, rows: Array) -> void:
 	boss_frac = bf
 	if is_host:
 		return
+	if seq <= _team_n:
+		return
+	_team_n = seq
 	clock = c
 	day = dy
 	night = n
@@ -1105,11 +1110,14 @@ func _team(c: float, dy: int, n: bool, bf: float, rows: Array) -> void:
 				s.buff[keys[k]] = r[10][k]
 			s.scd = r[11]
 
-@rpc("any_peer", "unreliable_ordered", "call_remote", 3)
-func _pos(p: Vector2, v: Vector2, dashing: bool) -> void:
+## Numeradas e sem garantia: uma posição perdida não vale a espera, e uma atrasada é ignorada.
+var _pos_n := 0
+@rpc("any_peer", "unreliable", "call_remote", 3)
+func _pos(n: int, p: Vector2, v: Vector2, dashing: bool) -> void:
 	var s: PState = states.get(multiplayer.get_remote_sender_id())
-	if s == null or not p.is_finite() or not v.is_finite():
+	if s == null or not p.is_finite() or not v.is_finite() or n <= s.pos_n:
 		return
+	s.pos_n = n
 	s.net_pos = p.limit_length(Data.ARENA_R)
 	s.vel = v.limit_length(30.0)
 	if dashing:
@@ -1472,7 +1480,8 @@ func _move_me(d: float) -> void:
 	_send_acc += d
 	if states.size() > 1 and (_send_acc >= SNAP_DT or began):
 		_send_acc = 0.0
-		_pos.rpc(s.pos, s.vel, began or _dash_t > 0.0)
+		_pos_n += 1
+		_pos.rpc(_pos_n, s.pos, s.vel, began or _dash_t > 0.0)
 
 ## Robô de teste: junta moeda, abre baú, limpa acampamento, socorre amigo e dança em volta da briga.
 func _bot_dir(s: PState, d: float) -> Vector2:

@@ -9,6 +9,7 @@ var color := 0
 var meta: Dictionary = {}
 var pos := Vector2.ZERO
 var net_pos := Vector2.ZERO
+var pos_n := 0
 var vel := Vector2.ZERO
 var face := Vector2(0, 1)
 var hp := 100.0

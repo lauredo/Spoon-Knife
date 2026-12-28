@@ -1,0 +1,67 @@
+name: Guaxinins (Windows)
+
+on:
+  push:
+    branches: [main]
+    paths: ["guaxinins_3_noites/**", ".github/workflows/guaxinins.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: guaxinins
+  cancel-in-progress: true
+
+env:
+  GODOT: 4.7-stable
+  TEMPLATES: 4.7.stable
+
+jobs:
+  windows:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/gd
+          key: godot-${{ env.GODOT }}-win
+
+      - name: Download Godot and the Windows template
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/gd && cd /tmp
+          B="https://github.com/godotengine/godot/releases/download/${GODOT}"
+          curl -sSLf "$B/Godot_v${GODOT}_linux.x86_64.zip" -o g.zip
+          curl -sSLf "$B/Godot_v${GODOT}_export_templates.tpz" -o t.zip
+          unzip -q g.zip && mv "Godot_v${GODOT}_linux.x86_64" ~/gd/godot && chmod +x ~/gd/godot
+          unzip -qj t.zip templates/windows_release_x86_64.exe templates/version.txt -d ~/gd/templates
+
+      - name: Export
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates out/Guaxinins
+          cp -r ~/gd/templates ~/.local/share/godot/export_templates/${TEMPLATES}
+          VERSION="0.3.${{ github.run_number }}"
+          echo "VERSION=$VERSION" >> "$GITHUB_ENV"
+          sed -i "s/^config\/version=.*/config\/version=\"$VERSION\"/" guaxinins_3_noites/project.godot
+          # O plugin da Steam só traz a parte de Windows: o aviso de biblioteca ausente no Linux é esperado.
+          ~/gd/godot --headless --path guaxinins_3_noites --import || true
+          ~/gd/godot --headless --path guaxinins_3_noites --export-release Windows "$PWD/out/Guaxinins/Guaxinins.exe"
+          cp guaxinins_3_noites/LEIA-ME.txt out/Guaxinins/
+          test $(stat -c %s out/Guaxinins/Guaxinins.exe) -gt 110000000
+          ls out/Guaxinins/steam_api64.dll out/Guaxinins/libgodotsteam*.dll
+          cd out && zip -qr ../Guaxinins.zip Guaxinins && ls -la ../Guaxinins.zip
+
+      - name: Publish at the fixed link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          NOTES="Extraia a pasta, abra a Steam e depois Guaxinins.exe. Todos na sala precisam da mesma versão."
+          git tag -f guaxinins && git push -f origin refs/tags/guaxinins
+          gh release view guaxinins >/dev/null 2>&1 || gh release create guaxinins --title "Guaxinins $VERSION" --notes "$NOTES"
+          gh release upload guaxinins Guaxinins.zip --clobber
+          gh release edit guaxinins --title "Guaxinins $VERSION" --notes "$NOTES" --latest

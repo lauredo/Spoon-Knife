@@ -23,6 +23,7 @@ func _ready() -> void:
 	Net.closed.connect(_on_closed)
 	_build_stage()
 	_open("menu")
+	_check_update()
 	_cli()
 
 func _keys() -> void:
@@ -109,6 +110,14 @@ func _open(page: String) -> void:
 	if page != "toca":
 		_class_picker(root)
 	_cast(page)
+	var ver := str(ProjectSettings.get_setting("application/config/version", "teste"))
+	var vl := Ui.label("versão %s" % ver, 13, Color(1, 1, 1, 0.55), 5)
+	vl.position = Vector2(1130, 696)
+	root.add_child(vl)
+	if _newer != "" and page == "menu":
+		var nb := Ui.button("Versão nova! Baixar %s" % _newer, Ui.LEAF, OS.shell_open.bind(PAGE), 330)
+		nb.position = Vector2(500, 24)
+		root.add_child(nb)
 	_msg_l = Ui.label(_msg, 18, Color("ffb3a6"), 7)
 	_msg_l.position = Vector2(66, 684)
 	root.add_child(_msg_l)
@@ -132,12 +141,15 @@ func _page_menu() -> void:
 		if err == "":
 			_open("sala")
 		else:
-			_say(err), 340))
+			_say("Criando a sala..." if err == "espera" else err), 340))
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 8)
 	var ip := LineEdit.new()
-	ip.placeholder_text = "Endereço da sala"
+	ip.placeholder_text = "Código da sala"
 	ip.custom_minimum_size = Vector2(212, 54)
+	ip.text_submitted.connect(func(t: String) -> void:
+		var e := Net.join(t)
+		_say(e if e != "" else "Procurando a sala..."))
 	h.add_child(ip)
 	h.add_child(Ui.button("Entrar", Color("6fc3ff"), func() -> void:
 		var err := Net.join(ip.text)
@@ -155,11 +167,15 @@ func _page_room() -> void:
 		_box.add_child(Ui.label("●  %s, %s%s" % [p["name"], Data.CLASSES[p["cls"]]["nome"], "  (anfitrião)" if id == 1 else ""], 22, Raccoon.COLORS[p["color"]].lightened(0.2), 8))
 	if multiplayer.is_server():
 		_box.add_child(Ui.button("Começar!", Ui.SUN, Net.start_run, 340))
-		if Net.online:
+		if Rooms.code != "":
+			_box.add_child(_code_card())
+		elif Net.online:
 			var a := Net.addresses()
-			_box.add_child(Ui.label("Passe este endereço para a turma:\n%s" % (", ".join(a) if not a.is_empty() else "seu IP") , 18, Color("bfe6ff"), 7))
-			_box.add_child(Ui.label("Fora da mesma rede: abra a porta %d (UDP)\nno roteador ou use Radmin VPN / Hamachi." % Net.PORT, 15, Color(1, 1, 1, 0.75), 6))
+			_box.add_child(Ui.label("Endereço para quem está na mesma rede:\n%s" % (", ".join(a) if not a.is_empty() else "seu IP"), 18, Color("bfe6ff"), 7))
+			_box.add_child(Ui.label(Rooms.why_off, 15, Color("ffd9a0"), 6))
 	else:
+		if Rooms.code != "":
+			_box.add_child(Ui.label("Código  %s" % Rooms.code, 22, Ui.SUN, 8))
 		_box.add_child(Ui.label("Esperando o anfitrião começar...", 18, Color(1, 1, 1, 0.8), 7))
 	_box.add_child(Ui.button("Sair da sala", Color("ff8f80"), func() -> void:
 		Net.leave()
@@ -220,7 +236,7 @@ func _leave_game(page: String) -> void:
 	_cam.make_current()
 	_open(page if page != "sala" or Net.online else "menu")
 
-## Atalhos de teste: --solo, --host=N (começa com N jogadores), --join=IP, --speed=X
+## Atalhos de teste: --solo, --host=N (começa com N jogadores, pela rede local), --sala=N (o mesmo, pela Steam), --join=IP, --speed=X
 func _cli() -> void:
 	for a in OS.get_cmdline_user_args():
 		if a.begins_with("--speed="):
@@ -230,11 +246,14 @@ func _cli() -> void:
 			Net.start_run.call_deferred()
 		elif a.begins_with("--host="):
 			var n := int(a.trim_prefix("--host="))
-			print("HOST ", Net.host())
+			print("HOST ", Net.host(false))
 			Net.changed.connect(func() -> void:
 				if Net.players.size() >= n and not Net.in_run:
 					Net.in_run = true
 					Net.start_run.call_deferred())
+		elif a.begins_with("--sala="):
+			Rooms.hosted.connect(func(c: String) -> void: print("SALA ", c))
+			print("STEAM ", Net.host(true))
 		elif a.begins_with("--join="):
 			Net.join(a.trim_prefix("--join="))
 
@@ -309,3 +328,49 @@ func _line(v: Container, text: String, size: int, col: Color) -> void:
 	var l := Ui.label(text, size, col)
 	l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	v.add_child(l)
+
+## O código da sala, grande para ditar no Discord, e um botão para copiar.
+func _code_card() -> Control:
+	var p := PanelContainer.new()
+	p.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.07, 0.18, 0.88), 16, 3, Ui.SUN, 12))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 14)
+	p.add_child(h)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", -4)
+	v.add_child(Ui.label("Código da sala", 15, Color(1, 1, 1, 0.8)))
+	v.add_child(Ui.label(Rooms.code, 42, Ui.SUN, 6))
+	h.add_child(v)
+	var b := Ui.button("Copiar", Color("6fc3ff"), func() -> void:
+		DisplayServer.clipboard_set(Rooms.code)
+		_say("Código copiado! Todos precisam estar com a Steam aberta."), 104)
+	b.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(b)
+	return p
+
+# ── Versão nova ─────────────────────────────────────────────────────────────
+
+const PAGE := "https://github.com/lauredo/Spoon-Knife/releases/tag/guaxinins"
+const API := "https://api.github.com/repos/lauredo/Spoon-Knife/releases/tags/guaxinins"
+var _newer := ""
+
+## Só o executável publicado confere (o projeto aberto no Godot é sempre "teste").
+func _check_update() -> void:
+	var mine := str(ProjectSettings.get_setting("application/config/version", "teste"))
+	if mine == "teste":
+		return
+	var h := HTTPRequest.new()
+	h.timeout = 8.0
+	add_child(h)
+	h.request_completed.connect(func(_r: int, status: int, _hd: PackedStringArray, body: PackedByteArray) -> void:
+		h.queue_free()
+		if status != 200:
+			return
+		var j: Variant = JSON.parse_string(body.get_string_from_utf8())
+		if j is Dictionary:
+			var last := str(j.get("name", "")).trim_prefix("Guaxinins ")
+			if last.is_valid_filename() and last != "" and last != mine:
+				_newer = last
+				if _game == null and _page == "menu":
+					_open("menu"))
+	h.request(API, ["User-Agent: guaxinins"])
