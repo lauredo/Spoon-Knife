@@ -1,0 +1,5 @@
+.godot/
+*.import
+
+# Partitura e instrumentos da trilha (a regra *.js acima mira nos builds web)
+!tools/audio.js
