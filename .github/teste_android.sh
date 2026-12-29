@@ -21,20 +21,7 @@ for _ in $(seq 1 120); do
 done
 [ -n "$LIGOU" ] || { echo "::error::o Android virtual não ligou"; diga "emulador: $(tail -8 emu.log | cut -c1-200 | tr '\n' ' ')"; diga "$(ls -l /dev/kvm; df -h / | tail -1; ls "$ANDROID_AVD_HOME"; adb devices | tr '\n' ' ')"; exit 1; }
 adb shell wm size 540x1200; adb shell wm density 210; adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed   # tela pequena: aqui quem desenha é o processador
-foto() {   # tira a foto e manda pequena, como texto
-  adb exec-out screencap -p > tela.png; pip install -q pillow --break-system-packages 2>/dev/null
-  python3 - "$1" <<'P'
-import base64,io,sys
-from PIL import Image
-i=Image.open("tela.png").convert("RGB"); n=len(i.resize((200,90)).getcolors(99999))
-i.thumbnail((560,560)); b=io.BytesIO(); i.save(b,"JPEG",quality=45); print("::notice::FOTO "+sys.argv[1]+" "+str(n)+"cores "+base64.b64encode(b.getvalue()).decode())
-P
-}
-if [ -s controle.apk ]; then   # um aplicativo Godot vazio: se nem ele desenha, o problema é do aparelho virtual
-  adb install -g controle.apk >/dev/null; adb logcat -c; adb shell monkey -p io.github.lauredo.controle -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 45
-  foto controle; diga "controle: $(adb logcat -d -s godot:V | grep -iE 'error|failed|using device' | cut -c30-200 | sort | uniq -c | head -5 | tr '\n' '~')"
-  adb shell am force-stop io.github.lauredo.controle
-fi
+foto() { adb exec-out screencap -p > "tela_$1.png"; }
 adb install -g teste.apk || { echo "::error::não instalou"; exit 1; }
 adb logcat -c
 adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null
@@ -54,9 +41,10 @@ sleep 4; ANTES=$(campo pos); read -r X Y <<<"$(campo alavanca)"; read -r AX AY <
 adb shell input swipe $X $Y $((X-120)) $((Y+20)) 5000
 sleep 3; DEPOIS=$(campo pos)
 [ "$ANTES" != "$DEPOIS" ] && diga "alavanca: de ($ANTES) para ($DEPOIS)" || ruim "a alavanca não andou ($ANTES)"
-adb shell input swipe $AX $AY $AX $AY 7000 & DEDO=$!; sleep 5; ult | grep -q "ataque=true" && diga "ataque respondeu ao toque" || ruim "o ataque não respondeu"; wait $DEDO
-foto partida
-adb shell input keyevent 4; sleep 5; ult | grep -q "menu=true" && diga "botão voltar abre a pausa" || ruim "o botão voltar não abriu a pausa"
+adb shell input keyevent 4; espera "menu=true" 15 && diga "botão voltar abre a pausa" || ruim "o botão voltar não abriu a pausa"
+adb shell input keyevent 4; espera "menu=false" 15 || ruim "o botão voltar não fechou a pausa"
+# aqui o jogo roda a 1 ou 2 quadros por segundo: o dedo precisa ficar bastante tempo
+adb shell input swipe $AX $AY $AX $AY 25000 & DEDO=$!; espera "ataque=true" 11 && diga "ataque respondeu ao toque" || ruim "o ataque não respondeu"; foto partida; wait $DEDO
 diga "no fim: $(ult | sed 's/.*RELATO//')"
 diga "vídeo: $(adb logcat -d -s godot:V | grep -A6 -E "linking failed|compilation failed" | cut -c42-240 | awk '!v[$0]++' | head -14 | tr '\n' '~')"
 E=$(adb logcat -d -s godot:V | grep -E "SCRIPT ERROR|ERROR:" | sort | uniq -c | sort -rn | head -5 | cut -c1-220 | tr '\n' ' '); [ -n "$E" ] && echo "::warning::erros no registro: $E"
