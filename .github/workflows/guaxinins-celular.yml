@@ -1,0 +1,32 @@
+name: Guaxinins no Android virtual
+
+# Abre o último APK de teste, toca na tela e conta o que aconteceu. Não publica nada.
+on:
+  workflow_run:
+    workflows: ["Guaxinins (Windows e Android)"]
+    types: [completed]
+  push:
+    branches: [main]
+    paths: [".github/teste_android.sh", ".github/workflows/guaxinins-celular.yml"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  abre:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - name: Latest test build
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for id in $(gh run list --workflow guaxinins.yml --limit 6 --json databaseId --jq '.[].databaseId'); do
+            gh run download "$id" -n teste-apk && break
+          done
+          test -s teste.apk
+      - name: Open and touch
+        run: bash .github/teste_android.sh
