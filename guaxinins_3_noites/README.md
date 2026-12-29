@@ -47,7 +47,7 @@ turma pula uma fase, e fora da brecha dano alto demais bate no RESISTIU (`taken`
 Alavanca à esquerda; ataque, skills e esquiva à direita. Tocar mira sozinho em quem estiver mais perto; arrastar mira na mão, e
 voltar ao centro cancela. Toque no minimapa para abrir o mapa. Controle bluetooth também funciona, com os botões do PC.
 Três níveis de imagem (Ajustes ou pausa); se ficar abaixo de 27 quadros por segundo, desce um sozinho. Sem Steam no celular não há
-código de sala: só sozinho ou na mesma rede, pelo endereço. O GitHub gera o APK e o abre num Android virtual (`tools/teste_android.sh`).
+código de sala: só sozinho ou na mesma rede, pelo endereço. O GitHub gera o APK e o abre num Android virtual (`.github/teste_android.sh`).
 A assinatura do APK fica no rascunho de release `chave-android`: apagar esse rascunho impede as atualizações por cima.
 
 ## Mini chefes
