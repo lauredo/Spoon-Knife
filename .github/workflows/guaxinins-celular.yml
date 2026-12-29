@@ -16,6 +16,10 @@ permissions:
 
 jobs:
   abre:
+    strategy:
+      fail-fast: false
+      matrix:
+        motor: [vulkan, opengl]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -29,4 +33,6 @@ jobs:
           done
           test -s teste.apk
       - name: Open and touch
+        env:
+          MOTOR: ${{ matrix.motor }}
         run: bash .github/teste_android.sh
