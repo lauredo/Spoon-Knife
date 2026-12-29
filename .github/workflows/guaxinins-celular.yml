@@ -19,7 +19,10 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        motor: [vulkan, opengl]
+        include:
+          - { motor: opengl, gpu: swangle_indirect }
+          - { motor: opengl, gpu: swiftshader_indirect }
+          - { motor: vulkan, gpu: lavapipe }
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -32,7 +35,26 @@ jobs:
             gh run download "$id" -n teste-apk && break
           done
           test -s teste.apk
+      - name: Cache Godot
+        uses: actions/cache/restore@v4
+        with:
+          path: ~/gd
+          key: godot-4.7-stable-android
+      - name: Empty app to compare with
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot controle
+          cp -r ~/gd/templates ~/.local/share/godot/export_templates/4.7.stable
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME_17_X64" > ~/.config/godot/editor_settings-4.7.tres
+          keytool -genkeypair -keystore c.keystore -storetype PKCS12 -alias c -keyalg RSA -keysize 2048 -validity 9 -storepass controle -dname "CN=c" 2>/dev/null
+          grep -vE '^config/(description|version|icon)|^[A-Z][a-z]+="\*res' guaxinins_3_noites/project.godot | sed 's#res://main.tscn#res://c.tscn#' > controle/project.godot
+          printf '[gd_scene format=3]\n\n[node name="C" type="Control"]\nlayout_mode = 3\nanchors_preset = 15\nanchor_right = 1.0\nanchor_bottom = 1.0\n\n[node name="R" type="ColorRect" parent="."]\noffset_right = 640.0\noffset_bottom = 360.0\ncolor = Color(1, 0.5, 0, 1)\n\n[node name="L" type="Label" parent="."]\noffset_left = 700.0\noffset_top = 300.0\ntext = "CONTROLE"\n' > controle/c.tscn
+          sed 's/^architectures\/arm64-v8a=.*/architectures\/arm64-v8a=false/; s/^architectures\/x86_64=.*/architectures\/x86_64=true/; s/lauredo.guaxinins/lauredo.controle/; s/^version\/name=.*/version\/name="1"/' guaxinins_3_noites/export_presets.cfg > controle/export_presets.cfg
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH="$PWD/c.keystore" GODOT_ANDROID_KEYSTORE_RELEASE_USER=c GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD=controle
+          ~/gd/godot --headless --path controle --import >/dev/null 2>&1 || true
+          ~/gd/godot --headless --path controle --export-release Android "$PWD/controle.apk" 2>&1 | grep -iE "error" | head -5 || true
+          ls -la controle.apk || true
       - name: Open and touch
         env:
           MOTOR: ${{ matrix.motor }}
+          GPU: ${{ matrix.gpu }}
         run: bash .github/teste_android.sh
