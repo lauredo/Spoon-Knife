@@ -613,6 +613,7 @@ func _wake_herd(h: int, who: PState) -> void:
 		if e.herd == h and (e.mode == IDLE or e.mode == HOME):
 			e.mode = CHASE
 			e.target = who
+			e.way = Vector2.INF
 			e.think = randf_range(0.1, 0.4)
 			_ev([EV_ALERT, e.pos])
 
@@ -716,6 +717,7 @@ func _wake_camp(i: int, who: PState) -> void:
 		if not e.dead and (e.mode == IDLE or e.mode == HOME):
 			e.mode = CHASE
 			e.target = who
+			e.way = Vector2.INF
 			e.think = randf_range(0.1, 0.4)
 			_ev([EV_ALERT, e.pos])
 
@@ -958,6 +960,7 @@ func _tick_foes(d: float) -> void:
 				if gap < (7.5 if e.camp >= 0 else 9.0):
 					e.mode = CHASE
 					e.target = close
+					e.way = Vector2.INF   # o ponto do passeio não serve para a caça
 					_ev([EV_ALERT, e.pos])
 					if e.camp >= 0:
 						_wake_camp(e.camp, close)
@@ -982,6 +985,8 @@ func _tick_foes(d: float) -> void:
 						e.way = Vector2.INF if world.sees(e.pos, e.target.pos, e.r - 0.08) else world.route(e.pos, e.target.pos, e.r - 0.08)
 						if e.way != Vector2.INF:
 							e.think = 0.35
+					else:
+						e.way = Vector2.INF   # sem muro não há desvio: um ponto velho deixava o bicho rodando nele
 				var v := e.target.pos - e.pos
 				var dist := v.length()
 				if not e.hunt and (e.pos.distance_to(e.home) > 26.0 or dist > 24.0):
@@ -1086,6 +1091,7 @@ func _damage(e: Ent, amount: float, by: PState, knock: Vector2, direct := true) 
 		e.knock += knock / float(Data.ENEMIES[e.kind]["mass"]) * (0.5 if e.elite else 1.0)
 	if e != _boss and (e.mode == IDLE or e.mode == HOME):
 		e.mode = CHASE
+		e.way = Vector2.INF
 		e.target = by if by != null else e.target
 		if e.camp >= 0 and by != null:
 			_wake_camp(e.camp, by)
@@ -2371,6 +2377,8 @@ func _draw_ents(d: float) -> void:
 		if e.kind in [Data.FIRE, Data.ORB, Data.WAVE] and randf() < 0.6:
 			var big := e.elite or e.kind == Data.WAVE
 			fx.puffs(at, 3 if big else 1, EL_COL.get(e.el, Color("ff9a45") if e.kind == Data.FIRE else Color("fff0b8")), 1.6 if big else 0.5, 0.42 if big else 0.17, true)
+		elif e.kind == Data.ARROW and e.el == "raio":   # flecha elétrica: corrente em volta, sem fumaça
+			fx.crackle(at, Vector3(e.vel.x, 0.0, e.vel.y))
 		elif e.kind == Data.ARROW and e.el != "":
 			fx.puffs(at, 1, EL_COL[e.el], 0.6, 0.20, true)
 	var eye: Vector2 = states[me].pos if states.has(me) else Vector2.ZERO

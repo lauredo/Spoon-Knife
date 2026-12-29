@@ -6,6 +6,10 @@ extends Node3D
 
 const MAX_PUFFS := 420
 const MAX_NUM := 48
+const MAX_SEGS := 900   # pedacinhos de raio (cada faísca tem núcleo branco e brilho em volta)
+const BOLT_GLOW := Color(0.28, 0.58, 1.0)   # azul elétrico
+const BOLT_CORE := Color(0.92, 0.97, 1.0)
+const BOLT_GOLD := Color(1.0, 0.92, 0.45)   # pitada dourada do Trovão
 
 var _mm: MultiMesh
 var _p: Array[Dictionary] = []
@@ -15,6 +19,8 @@ var _num_i := 0
 var _rings: Array[Dictionary] = []
 var _beams: Array[Dictionary] = []   # miras laser: {n, at, t}
 var _glows: Array[Dictionary] = []   # chão que solta brasa: {p, r, c, t}
+var _seg_mm: MultiMesh
+var _bolts: Array[Dictionary] = []   # raios curtos: {pts, t, l, c, w}
 
 func _ready() -> void:
 	_mm = MultiMesh.new()
@@ -29,6 +35,25 @@ func _ready() -> void:
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
 	mi.custom_aabb = AABB(Vector3(-160, -5, -160), Vector3(320, 30, 320))
 	add_child(mi)
+	_seg_mm = MultiMesh.new()
+	_seg_mm.transform_format = MultiMesh.TRANSFORM_3D
+	_seg_mm.use_colors = true
+	var seg := BoxMesh.new()
+	seg.size = Vector3.ONE
+	_seg_mm.mesh = seg
+	_seg_mm.instance_count = MAX_SEGS
+	_seg_mm.visible_instance_count = 0
+	var sm := StandardMaterial3D.new()
+	sm.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	sm.vertex_color_use_as_albedo = true
+	sm.blend_mode = BaseMaterial3D.BLEND_MODE_ADD
+	sm.cull_mode = BaseMaterial3D.CULL_DISABLED
+	var si := MultiMeshInstance3D.new()
+	si.multimesh = _seg_mm
+	si.material_override = sm
+	si.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	si.custom_aabb = AABB(Vector3(-160, -5, -160), Vector3(320, 30, 320))
+	add_child(si)
 	for k in MAX_NUM:
 		var l := Label3D.new()
 		l.billboard = BaseMaterial3D.BILLBOARD_ENABLED
@@ -78,6 +103,7 @@ func ring(p: Vector2, r: float, col: Color, style := 0, time := 0.4, size := Vec
 
 func _process(d: float) -> void:
 	_tick_more(d)
+	_tick_bolts(d)
 	var n := 0
 	var k := 0
 	while k < _p.size():
@@ -219,11 +245,89 @@ func word(p: Vector2, text: String, col: Color) -> void:
 	l.position.y = 2.1
 	l.scale = Vector3.ONE * (1.4 if text.length() < 3 else 0.72)
 
+## Choque que salta de um bicho para outro: um raio em zigue-zague, com estalo nas duas pontas.
 func zap(a: Vector2, b: Vector2) -> void:
-	var n := 7
-	for k in n + 1:
-		var q := a.lerp(b, float(k) / n)
-		puffs(Vector3(q.x + randf_range(-0.2, 0.2), 0.9, q.y + randf_range(-0.2, 0.2)), 1, Color("8fe3ff"), 0.4, 0.16, true)
+	var from := Vector3(a.x, 0.9, a.y)
+	var to := Vector3(b.x, 0.9, b.y)
+	bolt(from, to, 0.16, 0.35, 0.075)
+	bolt(from, to, 0.12, 0.45, 0.045)   # um segundo galho, mais fino, por outro caminho
+	sparks(to, 4, 0.7)
+	sparks(from, 2, 0.45)
+
+## Raio de a até b. jag: quanto ele entorta (fração do comprimento). w: grossura do brilho.
+func bolt(a: Vector3, b: Vector3, life := 0.1, jag := 0.3, w := 0.06, gold := false) -> void:
+	var dist := a.distance_to(b)
+	if dist < 0.05:
+		return
+	var n := clampi(int(dist / 0.35) + 2, 3, 10)
+	var dir := (b - a) / dist
+	var side := dir.cross(Vector3.UP)
+	if side.length() < 0.1:
+		side = dir.cross(Vector3.RIGHT)
+	side = side.normalized()
+	var up := side.cross(dir).normalized()
+	var pts: Array[Vector3] = [a]
+	for k in range(1, n):
+		var f := float(k) / n
+		var bulge := sin(f * PI) * dist * jag   # as pontas ficam presas, o meio balança
+		pts.append(a.lerp(b, f) + side * randf_range(-1.0, 1.0) * bulge + up * randf_range(-0.5, 0.5) * bulge)
+	pts.append(b)
+	_bolts.append({"pts": pts, "t": 0.0, "l": life, "w": w, "c": BOLT_GOLD if gold else BOLT_GLOW})
+
+## Estalinhos curtos saindo de um ponto, para todos os lados.
+func sparks(p: Vector3, n: int, reach := 0.6) -> void:
+	for k in n:
+		var v := Vector3(randf_range(-1, 1), randf_range(-0.3, 0.9), randf_range(-1, 1)).normalized()
+		bolt(p, p + v * reach * randf_range(0.5, 1.0), randf_range(0.06, 0.11), 0.4, 0.04, randf() < 0.25)
+
+## O que corre em volta da flecha elétrica no voo. dir: para onde ela vai.
+func crackle(at: Vector3, dir: Vector3) -> void:
+	var back := -dir.normalized() if dir.length() > 0.01 else Vector3.BACK
+	bolt(at - back * 0.4, at + back * 1.0, 0.05, 0.22, 0.05)   # corrente pelo corpo da flecha
+	if randf() < 0.55:   # e de vez em quando um galho pula para o lado
+		var out := back.cross(Vector3.UP).normalized() * randf_range(-1.0, 1.0) + Vector3(0, randf_range(-0.3, 0.4), 0) + back * randf_range(0.2, 0.6)
+		bolt(at, at + out.normalized() * randf_range(0.35, 0.7), 0.06, 0.45, 0.035, randf() < 0.3)
+
+func _tick_bolts(d: float) -> void:
+	var n := 0
+	var k := 0
+	while k < _bolts.size():
+		var q := _bolts[k]
+		if q["t"] >= q["l"]:   # some só depois de ter aparecido: num celular lento um quadro passa da vida toda
+			_bolts[k] = _bolts[-1]
+			_bolts.pop_back()
+			continue
+		k += 1
+		var f: float = q["t"] / q["l"]
+		q["t"] += d
+		var flick := randf_range(0.55, 1.0) * (1.0 - f * f)   # pisca e apaga
+		var pts: Array[Vector3] = q["pts"]
+		var w: float = q["w"] * (1.0 - 0.5 * f)
+		var glow: Color = q["c"] * flick
+		var core := BOLT_CORE * flick
+		for j in pts.size() - 1:
+			if n + 2 > MAX_SEGS:
+				break
+			var a := pts[j]
+			var b := pts[j + 1]
+			var v := b - a
+			var ln := v.length()
+			if ln < 0.001:
+				continue
+			var z := v / ln
+			var x := z.cross(Vector3.UP)
+			if x.length() < 0.1:
+				x = z.cross(Vector3.RIGHT)
+			x = x.normalized()
+			var y := z.cross(x)
+			var mid := (a + b) * 0.5
+			_seg_mm.set_instance_transform(n, Transform3D(Basis(x * w, y * w, z * (ln + w)), mid))
+			_seg_mm.set_instance_color(n, glow)
+			n += 1
+			_seg_mm.set_instance_transform(n, Transform3D(Basis(x * w * 0.35, y * w * 0.35, z * ln), mid))
+			_seg_mm.set_instance_color(n, core)
+			n += 1
+	_seg_mm.visible_instance_count = n
 
 ## Rastro do golpe no chão: acompanha quem bate e corre junto com a lâmina.
 func slash(who: Node3D, r: float, dir: Vector2, col: Color, time: float, turn: float, all_round: bool) -> void:
