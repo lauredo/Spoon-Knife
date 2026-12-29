@@ -23,17 +23,30 @@ done
 adb shell wm size 540x1200; adb shell wm density 210; adb shell settings put global hide_error_dialogs 1; adb shell settings put secure immersive_mode_confirmations confirmed   # tela pequena: aqui quem desenha é o processador
 foto() { adb exec-out screencap -p > "tela_$1.png"; }
 adb install -g teste.apk || { echo "::error::não instalou"; exit 1; }
-adb logcat -c
-adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null
 ult() { adb logcat -d -s godot:V | grep RELATO | tail -1; }
 campo() { ult | grep -o "$1=([^)]*)" | tr -dc '0-9. ,-' | tr ',' ' ' | awk '{printf "%d %d", $1, $2}'; }
 espera() { for _ in $(seq 1 "$2"); do ult | grep -q "$1" && return 0; sleep 2; done; return 1; }
-registro() {   # o que o jogo e o Android disseram, em poucas linhas
-  adb logcat -d -s godot:V | cut -c20-260 | awk '{l=$0; sub(/^[^:]*: */,"",l); if(!(l in v)){v[l]=1; print l}}' > reg.txt
-  diga "registro (começo): $(head -14 reg.txt | tr '\n' '~')"; diga "registro (fim): $(tail -12 reg.txt | tr '\n' '~')"
-  diga "relatos: $(adb logcat -d -s godot:V | grep -c RELATO); vivo: $(adb shell pidof $PKG); $(adb logcat -d | grep -E 'FATAL|SIGSEGV|SIGABRT|ANR in|lowmemorykiller|backtrace' | head -4 | cut -c1-200 | tr '\n' '~')"
+morte() {   # por que o Android encerrou o jogo
+  diga "morte: $(adb logcat -d -b events | grep -E 'am_(anr|crash|kill|proc_died|low_memory)|lmk' | grep -E "$PKG|low_memory" | tail -5 | cut -c1-330 | tr '\n' '~')"
+  diga "motivo: $(adb logcat -d -b main,system,crash | grep -E "ANR in|Reason:|Fatal signal|Abort message|FATAL EXCEPTION|AndroidRuntime|lowmemorykiller: Kill|Killing [0-9]+:$PKG|Process $PKG|#0[0-9] pc" | tail -16 | cut -c32-250 | tr '\n' '~')"
+  diga "saída: $(adb shell dumpsys activity exit-info $PKG | grep -E 'reason=|description=|pss=' | head -4 | cut -c1-300 | tr '\n' '~')"
 }
-espera "entrada=true" 240 || { ruim "não chegou na escolha de entrada"; registro; foto travado; exit 1; }
+registro() {
+  adb logcat -d -s godot:V | cut -c20-260 | awk '{l=$0; sub(/^[^:]*: */,"",l); if(!(l in v)){v[l]=1; print l}}' > reg.txt
+  diga "registro (fim): $(tail -8 reg.txt | tr '\n' '~')"; diga "relatos: $(adb logcat -d -s godot:V | grep -c RELATO); vivo: $(adb shell pidof $PKG); $(adb shell cat /proc/meminfo | head -3 | tr -s ' \n' ' ')"; morte
+}
+abre() {   # espera a escolha de entrada; desiste assim que o processo morre
+  local t0=$SECONDS; adb logcat -c; adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 >/dev/null; sleep 6
+  while [ $((SECONDS-t0)) -lt 400 ]; do
+    ult | grep -q "entrada=true" && { LEVOU=$((SECONDS-t0)); return 0; }
+    [ -n "$(adb shell pidof $PKG)" ] || { LEVOU="morreu em $((SECONDS-t0))"; return 1; }
+    sleep 2
+  done; LEVOU="parado em $((SECONDS-t0))"; return 1
+}
+for v in 1 2 3; do   # abrir várias vezes: um fechamento que só acontece às vezes não aparece numa tentativa
+  if abre; then diga "abertura $v: $LEVOU s"; else ruim "abertura $v: $LEVOU s"; registro; exit 1; fi
+  [ $v = 3 ] || { adb shell am force-stop $PKG; sleep 3; }
+done
 diga "abriu: $(ult | sed 's/.*RELATO//')"; foto entrada
 adb shell input tap $(campo porta)
 espera "entrada=false" 30 || ruim "tocar no número não entrou"

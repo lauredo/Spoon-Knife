@@ -16,6 +16,10 @@ permissions:
 
 jobs:
   abre:
+    strategy:
+      fail-fast: false
+      matrix:
+        copia: [1, 2, 3]
     runs-on: ubuntu-latest
     timeout-minutes: 25
     steps:
@@ -47,5 +51,5 @@ jobs:
                   b = io.BytesIO(); i.save(b, "JPEG", quality=q); t = base64.b64encode(b.getvalue()).decode()
                   if len(t) <= 17500: break
               n = f[5:-4]
-              for k in range(0, len(t), 3500): print(f"::notice::PEDACO {n} {k // 3500} {t[k:k + 3500]} FIM")
+              for k in range(0, len(t), 3500): print(f"::notice::PEDACO {n}${{ matrix.copia }} {k // 3500} {t[k:k + 3500]} FIM")
           P
