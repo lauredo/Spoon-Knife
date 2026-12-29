@@ -39,7 +39,7 @@ adb shell input tap $(campo porta)
 espera "entrada=false" 30 || ruim "tocar no número não entrou"
 sleep 4; ANTES=$(campo pos); read -r X Y <<<"$(campo alavanca)"; read -r AX AY <<<"$(campo golpe)"
 adb shell input swipe $X $Y $((X-120)) $((Y+20)) 5000
-sleep 3; DEPOIS=$(campo pos)
+for _ in $(seq 1 15); do DEPOIS=$(campo pos); [ "$ANTES" != "$DEPOIS" ] && break; sleep 2; done   # um relato pode demorar vários segundos
 [ "$ANTES" != "$DEPOIS" ] && diga "alavanca: de ($ANTES) para ($DEPOIS)" || ruim "a alavanca não andou ($ANTES)"
 adb shell input keyevent 4; espera "menu=true" 15 && diga "botão voltar abre a pausa" || ruim "o botão voltar não abriu a pausa"
 adb shell input keyevent 4; espera "menu=false" 15 || ruim "o botão voltar não fechou a pausa"
