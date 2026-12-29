@@ -550,6 +550,8 @@ func _process(d: float) -> void:
 		r["hp"].text = "%d / %d" % [ceili(s.hp), int(s.max_hp)]
 		r["nm"].text = "%s  ·  %s%s" % [s.name, s.info()["nome"], "  (caído!)" if s.downed else (_buff_text(s) if s.id != game.me else "")]
 	_phase.text = "%s %d / %d" % ["Noite" if game.night else "Dia", game.day, Data.DAYS]
+	if game.raid > 0:
+		_phase.text = "Quarta noite"
 	_time.value = clampf(game.clock / (Data.BOSS_AT if game.night else Data.DAY_LEN), 0.0, 1.0)
 	_time_fill.bg_color = Color("ff6a5c") if game.night else Ui.SUN
 	_time.visible = not game.night or game.boss_kind == 0   # à noite, a barra conta até o chefe
@@ -691,7 +693,7 @@ func _toggle_menu() -> void:
 			v.add_child(l)
 	v.add_child(Ui.button("Sair da partida", Color("ff8f80"), func() -> void: Net.closed.emit("")))
 
-func show_end(win: bool, d: int, n: bool, caps: int, opened := "") -> void:
+func show_end(win: bool, d: int, n: bool, caps: int, opened := "", raid := 0) -> void:
 	if _big != null:
 		toggle_map()
 	if _menu != null:
@@ -699,6 +701,10 @@ func show_end(win: bool, d: int, n: bool, caps: int, opened := "") -> void:
 	var v := _panel(Data.MAPS[game.map]["win"] if win else "A TURMA CAIU", Ui.SUN if win else Color("ff8f80"))
 	_end = v.get_parent().get_parent()
 	var sub := "%s não volta tão cedo. Três noites, três chefes no chão." % Data.nice(game.boss_kind) if win and game.boss_kind > 0 else "Vocês chegaram até %s %d." % ["a noite" if n else "o dia", d]
+	if raid == 2:
+		sub = "A Coisa do Bueiro voltou para o esgoto. Quatro noites, quatro chefes no chão!"
+	elif raid == 1:
+		sub = "Três noites vencidas. A Coisa do Bueiro fica para a próxima."
 	var l := Ui.label(sub, 21)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(l)

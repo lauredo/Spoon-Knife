@@ -13,9 +13,12 @@ const BOSS_AT := 15.0         # segundos de noite até o chefe chegar sozinho
 const FOG := [[50.0, 95.0, 62.0], [130.0, 172.0, 30.0]]
 ## Na luta ela também fecha: quem não tem força para derrubar o chefe a tempo é engolido.
 const FOG_BOSS := [[90.0, 130.0, 14.0], [150.0, 175.0, 0.0]]
+## A quarta noite é mais longa: a luta tem três fases e cada uma pede uma coisa da turma.
+const FOG_RAID := [[170.0, 215.0, 16.0], [250.0, 280.0, 0.0]]
 
 enum { RAT, PIGEON, DOG, GULL, CRAB, KNIFE, GUN, BAT, HOLE, SHADE }   # toca do Rei dos Ratos e sombra da Navalha
-enum { B_RAT = 10, B_BIRD, B_DOG, B_KNIFE, B_GUN, B_BOSS, B_CRAB, B_JUNK }
+enum { B_RAT = 10, B_BIRD, B_DOG, B_KNIFE, B_GUN, B_BOSS, B_CRAB, B_JUNK, B_SEWER }   # B_SEWER: a quarta noite, em qualquer mapa
+const TENT := 20   # tentáculo da Coisa do Bueiro: nem chefe nem mini chefe
 enum { M_RAT = 30, M_BIRD, M_DOG, M_GULL, M_CRAB, M_KNIFE, M_GUN, M_BAT, M_SCRAP }   # mini chefes
 const ARROW := 100
 const ORB := 101
@@ -42,7 +45,7 @@ static func nice(kind: int) -> String:
 	return " ".join(out)
 
 static func is_boss(kind: int) -> bool:
-	return kind >= B_RAT and kind < M_RAT
+	return kind >= B_RAT and kind <= B_SEWER
 
 static func is_champ(kind: int) -> bool:
 	return kind >= M_RAT and kind < ARROW
@@ -66,6 +69,8 @@ const ENEMIES := {
 	B_BOSS: {"name": "O DONO DO LARGO", "speed": 4.4, "r": 1.25, "size": 1.8, "mass": 60.0, "fly": false, "col": Color("ffcf4d")},
 	B_CRAB: {"name": "SIRI-REI", "speed": 4.2, "r": 1.7, "size": 3.0, "mass": 60.0, "fly": false, "col": Color("e8603c")},
 	B_JUNK: {"name": "MONTANHA DE SUCATA", "speed": 3.8, "r": 1.8, "size": 1.15, "mass": 60.0, "fly": false, "col": Color("d98a4a")},
+	B_SEWER: {"name": "A COISA DO BUEIRO", "speed": 3.6, "r": 2.0, "size": 1.25, "mass": 60.0, "fly": false, "col": Color("6f8f5a")},
+	TENT: {"name": "Tentáculo", "hp": 1.0, "speed": 0.0, "dmg": 0.0, "r": 0.85, "size": 1.0, "coins": 3, "mass": 9999.0, "fly": false, "reach": 0.0, "wind": 1.0, "lunge": 0.0, "col": Color("7a9a5c")},
 	M_RAT: {"name": "RATAZANA-MÃE", "speed": 4.6, "r": 1.05, "size": 2.1, "coins": 40, "mass": 30.0, "fly": false, "col": Color("d9a8c0")},
 	M_BIRD: {"name": "POMBO-BOMBA", "speed": 5.2, "r": 0.95, "size": 2.0, "coins": 40, "mass": 30.0, "fly": true, "col": Color("8fa05c")},
 	M_DOG: {"name": "CARAMELO RAIVOSO", "speed": 5.4, "r": 1.1, "size": 1.6, "coins": 40, "mass": 30.0, "fly": false, "col": Color("f0a04a")},
@@ -99,10 +104,16 @@ const BOSS_TIP := {
 	B_GUN: "Contem as balas. Tambor vazio, hora de atacar!",
 	B_BOSS: "Está marcado? Leve a cobrança até ele!",
 	B_JUNK: "Fujam do ímã. Depois dele, a máquina superaquece!",
+	B_SEWER: "Derrubem os tentáculos! Depois: poças, marcas e onda.",
 }
 ## O chefe pesa pela noite em que aparece, não por quem é.
 const BOSS_HP := [4600.0, 16000.0, 58000.0]   # sem cartas a névoa vence; com ~7 por dia, 1 a 2 min
 const BOSS_DMG := [28.0, 36.0, 45.0]
+## A Coisa do Bueiro: mais vida que o chefe da terceira noite, porque a luta tem brechas maiores.
+const RAID_HP := 90000.0
+const RAID_DMG := 42.0
+## O que cada fase pede, para a linha embaixo da vida.
+const RAID_TIP := ["Derrubem os tentáculos!", "Fiquem de olho: marca, onda e bote", "Última fase: enchente, poças e onda"]
 
 ## mobs: pequeno, veloz (voa ou atira) e pesado. bosses: um por noite.
 const MAPS := {

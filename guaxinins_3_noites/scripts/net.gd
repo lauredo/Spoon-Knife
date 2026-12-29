@@ -12,7 +12,7 @@ signal closed(reason: String)
 
 const PORT := 24817
 const MAX_PLAYERS := 4
-const VERSION := 5   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
+const VERSION := 6   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
 
 var players: Dictionary = {}   # id -> {name, color, meta}
 var map := "parque"            # escolha do anfitrião ("" = sortear)

@@ -27,6 +27,8 @@ static func make(kind: int) -> ArrayMesh:
 		Data.SHADE: return thug(3)
 		Data.HOLE: return hole()
 		Data.B_JUNK: return junk()
+		Data.B_SEWER: return sewer()
+		Data.TENT: return tentacle()
 	return thug(5)
 
 static func _eyes(b: MB, p: Vector3, gap: float, r: float, col := WHITE, glow := false) -> void:
@@ -296,6 +298,62 @@ static func junk() -> ArrayMesh:
 	_crown(b, Vector3(0, 3.52, 0.16), 0.32)
 	return b.build()
 
+## A Coisa do Bueiro: um monte de lodo saindo da galeria, de tampa de bueiro na cabeça e olhos acesos.
+static func sewer() -> ArrayMesh:
+	var slime := Color("5f7d4a")
+	var dark := Color("3e5534")
+	var iron := Color("4b4f58")
+	var b := MB.new()
+	b.ring(Vector3(0, 0.10, 0), 1.55, 2.05, iron.darkened(0.2))   # a boca do bueiro no chão
+	b.cyl(Vector3(0, 0.06, 0), 1.6, 1.6, 0.08, Color("16141a"), Vector3.ZERO, 20)
+	b.ball(Vector3(0, 1.05, 0), Vector3(1.65, 1.25, 1.45), slime)
+	b.ball(Vector3(0, 2.05, 0.05), Vector3(1.25, 1.00, 1.10), slime.lightened(0.05))
+	b.ball(Vector3(0, 1.20, 0.55), Vector3(1.10, 0.85, 0.85), Color("8aa86a"))   # barriga
+	for k in 9:   # verrugas e bolhas
+		var a := TAU * k / 9.0 + 0.4
+		b.ball(Vector3(sin(a) * 1.45, 0.9 + 0.55 * (k % 3), cos(a) * 1.25), Vector3.ONE * (0.16 + 0.05 * (k % 2)), dark.lightened(0.1 * (k % 3)))
+	for k in 5:   # lodo escorrendo
+		var a := TAU * k / 5.0 + 1.1
+		b.ball(Vector3(sin(a) * 1.55, 0.25, cos(a) * 1.35), Vector3(0.45, 0.22, 0.45), slime.darkened(0.15))
+	# a tampa do bueiro, torta, como chapéu
+	b.cyl(Vector3(0.10, 3.02, -0.05), 0.92, 0.95, 0.14, iron, Vector3(-8, 0, 10), 20)
+	for k in 4:
+		b.box(Vector3(0.10, 3.11, -0.05 - 0.54 + k * 0.36), Vector3(1.40 - absf(k - 1.5) * 0.45, 0.05, 0.07), iron.lightened(0.18), Vector3(-8, 0, 10))
+	_eyes(b, Vector3(0, 2.32, 0.98), 0.42, 0.17, Color("ffe25a"), true)
+	b.ball(Vector3(0, 2.62, 0.90), Vector3(0.22, 0.24, 0.12), Color(1.0, 0.85, 0.3, 0.0))   # o terceiro olho
+	b.box(Vector3(0, 1.62, 1.12), Vector3(1.05, 0.30, 0.12), Color("1d1620"))   # bocarra
+	for k in 6:
+		b.box(Vector3(-0.42 + k * 0.17, 1.74, 1.18), Vector3(0.09, 0.14, 0.06), WHITE)
+	# braços de tentáculo: balançam como braços
+	for s: float in [-1.0, 1.0]:
+		b.part(6 if s > 0 else 5, 0.6, 0.0 if s > 0 else PI, Vector2(2.0, 0))
+		for k in 5:
+			var y := 1.85 - k * 0.34
+			b.ball(Vector3((1.55 + k * 0.26) * s, y, 0.15 + k * 0.08), Vector3.ONE * (0.34 - k * 0.05), slime.lightened(0.04 * k))
+		b.ball(Vector3(2.85 * s, 0.32, 0.55), Vector3(0.14, 0.14, 0.14), Color("c9e0a0"))
+	b.part(2, 0.0, 0.0, Vector2(0.8, -1.0))   # rabo de lodo atrás
+	b.ball(Vector3(0, 0.55, -1.55), Vector3(0.55, 0.40, 0.80), slime.darkened(0.08))
+	b.ball(Vector3(0, 0.40, -2.25), Vector3(0.32, 0.25, 0.55), slime.darkened(0.12))
+	b.part(0)
+	return b.build()
+
+## Tentáculo que sai de um bueiro. Quem balança é o vento do shader (Foes.mat).
+static func tentacle() -> ArrayMesh:
+	var slime := Color("6f9a52")
+	var b := MB.new()
+	b.ring(Vector3(0, 0.08, 0), 0.62, 0.86, Color("3d4048"))
+	b.cyl(Vector3(0, 0.05, 0), 0.68, 0.68, 0.06, Color("16141a"), Vector3.ZERO, 16)
+	var n := 8
+	for k in n:
+		var f := float(k) / n
+		var r := lerpf(0.46, 0.10, f)
+		var x := sin(f * 2.4) * 0.35
+		b.cyl(Vector3(x, 0.20 + k * 0.33, 0), r * 0.92, r, 0.36, slime.lightened(0.05 * (k % 2)), Vector3(0, 0, -cos(f * 2.4) * 18.0), 10)
+		if k < n - 1:   # ventosas na frente
+			b.ball(Vector3(x, 0.22 + k * 0.33, r * 0.85), Vector3(r * 0.38, r * 0.30, r * 0.20), Color("e3c3b0"))
+	b.ball(Vector3(sin(2.4) * 0.35, 0.20 + n * 0.33, 0), Vector3(0.12, 0.16, 0.12), slime.lightened(0.1))
+	return b.build()
+
 ## Mini chefes: o corpo de um bicho comum, recolorido e com um traje que se reconhece de longe.
 const BODY := {Data.M_RAT: Data.RAT, Data.M_BIRD: Data.PIGEON, Data.M_DOG: Data.DOG, Data.M_GULL: Data.GULL, Data.M_CRAB: Data.CRAB,
 	Data.M_KNIFE: Data.KNIFE, Data.M_GUN: Data.GUN, Data.M_BAT: Data.BAT, Data.M_SCRAP: Data.B_JUNK}
@@ -401,7 +459,7 @@ static func fridge() -> ArrayMesh:
 ## Quanto chão um ciclo de passo cobre: casa a pata com a velocidade, sem patinar.
 const STRIDE := {Data.RAT: 0.95, Data.DOG: 2.1, Data.CRAB: 0.9, Data.KNIFE: 2.6, Data.GUN: 2.5, Data.BAT: 2.6,
 	Data.B_RAT: 0.95, Data.B_DOG: 2.1, Data.B_CRAB: 0.9, Data.B_KNIFE: 2.6, Data.B_GUN: 2.5, Data.B_BOSS: 2.6,
-	Data.HOLE: 1.0, Data.SHADE: 2.6, Data.B_JUNK: 3.2}
+	Data.HOLE: 1.0, Data.SHADE: 2.6, Data.B_JUNK: 3.2, Data.B_SEWER: 3.0, Data.TENT: 1.0}
 
 static func mat(kind: int) -> ShaderMaterial:
 	kind = body(kind)
@@ -411,4 +469,6 @@ static func mat(kind: int) -> ShaderMaterial:
 	for x: ShaderMaterial in [m, m.next_pass]:
 		x.set_shader_parameter("gallop", 0.13 if dogs else (0.05 if rats else 0.0))
 		x.set_shader_parameter("bob", 0.07 if dogs else (0.0 if rats else 0.05))
+		if kind == Data.TENT:
+			x.set_shader_parameter("wind", 1.6)   # o tentáculo nunca para
 	return m

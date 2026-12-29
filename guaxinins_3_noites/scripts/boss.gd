@@ -14,13 +14,17 @@ const MOVES := {
 	Data.B_GUN: [["rajada", "dinamite"], ["mira", "ricochete"], ["mira", "dinamite"]],
 	Data.B_BOSS: [["escopeta", "cobranca"], ["cerco", "capangas"], ["cobranca", "escopeta"]],
 	Data.B_JUNK: [["sucata", "ima"], ["pneus", "prensa"], ["ima", "pneus"]],
+	Data.B_SEWER: [["bote", "lodo", "tapa"], ["marca", "onda", "bote"], ["enchente", "pocas", "onda"]],
 }
 ## O truque do chefe: abre a luta e volta a cada fase.
 const SIGN := {Data.B_RAT: "tocas", Data.B_BIRD: "rasante", Data.B_DOG: "cacada", Data.B_CRAB: "pinca",
-	Data.B_KNIFE: "sombras", Data.B_GUN: "rajada", Data.B_BOSS: "cobranca", Data.B_JUNK: "ima"}
+	Data.B_KNIFE: "sombras", Data.B_GUN: "rajada", Data.B_BOSS: "cobranca", Data.B_JUNK: "ima", Data.B_SEWER: "bracos"}
+## A Coisa do Bueiro abre cada fase com uma regra diferente.
+const RAID_SIGN := ["bracos", "pocas", "enchente"]
 ## Passam por cima (ou por baixo) de parede: não precisam enxergar o alvo.
 const BLIND := ["tocas", "mergulho", "queijo", "rasante", "ventania", "uivo", "salto", "mare", "bolhas", "sombras",
-	"fumaca", "dinamite", "cobranca", "cerco", "capangas", "sucata", "pneus", "ima"]
+	"fumaca", "dinamite", "cobranca", "cerco", "capangas", "sucata", "pneus", "ima",
+	"bracos", "lodo", "marca", "onda", "pocas", "enchente"]
 const DRUM := 12       # balas do Dois Canos
 const SKY := 9.0       # altura do Pombo-Imperador em voo
 
@@ -32,7 +36,10 @@ var hazards: Array[Dictionary] = []   # {p, r, t, stay, tick} ou, em faixa, {p, 
 var waves: Array[Dictionary] = []     # ondas da maré
 var marks: Array[Dictionary] = []     # cobranças seguindo alguém
 var siege := {}                       # cerco de fogo
-var kids: Array[Ent] = []             # tocas, matilha ou sombras em cena
+var kids: Array[Ent] = []             # tocas, matilha, sombras ou tentáculos em cena
+var soaks: Array[Dictionary] = []     # poças que pedem alguém dentro: {pools: [{p, r}], t}
+var stacks: Array[Dictionary] = []    # onda dividida: {s, t}
+var floods: Array[Dictionary] = []    # enchente: {isles: [{p, r}], t, stay, tick}
 
 var _plan: Array = []          # [[espera, o que fazer]]
 var _wait := 0.0
@@ -65,7 +72,7 @@ func start(e: Ent) -> void:
 	_hit = e.dmg
 	_ammo = DRUM
 	_had = 0
-	_next = "sucata" if e.kind == Data.B_JUNK else SIGN[e.kind]   # sem sucata no chão, o ímã não teria o que puxar
+	_next = "sucata" if e.kind == Data.B_JUNK else _sign()   # sem sucata no chão, o ímã não teria o que puxar
 	_stop()
 	_wait = 1.5
 	_roar = 1.5
@@ -79,6 +86,9 @@ func gone() -> void:
 	waves.clear()
 	marks.clear()
 	siege = {}
+	soaks.clear()
+	stacks.clear()
+	floods.clear()
 	_stop()
 
 func _stop() -> void:
@@ -93,6 +103,13 @@ func _stop() -> void:
 		b.gone = false
 		b.away = false
 		b.h = minf(b.h, 0.6)
+
+func _sign() -> String:
+	return RAID_SIGN[phase] if b.kind == Data.B_SEWER else SIGN[b.kind]
+
+## Sozinho, as regras feitas para turma ficam do tamanho de uma pessoa.
+func _solo() -> bool:
+	return g.states.size() == 1
 
 func _k() -> float:
 	return [1.0, 1.18, 1.36][phase]
@@ -109,7 +126,7 @@ func _daze(t: float, word: String, why: String) -> void:
 
 func _clear_kids() -> void:
 	for e in kids:
-		if not e.dead and e.kind in [Data.HOLE, Data.SHADE]:
+		if not e.dead and e.kind in [Data.HOLE, Data.SHADE, Data.TENT]:
 			g._vanish(e)
 	kids.clear()
 	_had = 0
@@ -165,6 +182,10 @@ func _shell(by: PState, direct: bool) -> float:
 		Data.B_KNIFE:
 			if _trick and direct:
 				_found = true
+		Data.B_SEWER:
+			if _had > 0:
+				_guard("PROTEGIDO")
+				return 0.2
 	return 1.0
 
 func _guard(t: String) -> void:
@@ -182,6 +203,9 @@ func tick(d: float) -> void:
 	_tick_waves(d)
 	_tick_marks(d)
 	_tick_siege(d)
+	_tick_soaks(d)
+	_tick_stacks(d)
+	_tick_floods(d)
 	if b == null or b.dead:
 		return
 	var up := g.alive()
@@ -214,7 +238,7 @@ func tick(d: float) -> void:
 		phase = now
 		_stop()
 		b.mode = Game.WIND
-		_next = SIGN[b.kind]
+		_next = _sign()
 		g._ev([Game.EV_ROAR])
 		_wait = 1.2
 		_roar = 1.2
@@ -275,6 +299,16 @@ func _say() -> void:
 		t = "Qual delas é a Navalha? A de verdade não solta fumaça"
 	elif b.kind == Data.B_GUN:
 		t = "Balas  " + "|".repeat(maxi(0, _ammo)) + ".".repeat(DRUM - maxi(0, _ammo))
+	elif b.kind == Data.B_SEWER:
+		t = Data.RAID_TIP[phase]
+		if _had > 0:
+			t = "Protegido por %d tentáculo%s" % [_had, "s" if _had > 1 else ""]
+		elif not floods.is_empty():
+			t = "Enchente! Fiquem nas ilhas"
+		elif not soaks.is_empty():
+			t = "Alguém dentro de cada poça verde!" if not _solo() else "Fique dentro da poça verde!"
+		elif not stacks.is_empty():
+			t = "Juntem-se para dividir a onda!" if not _solo() else "A onda vem: aguente firme"
 	if t != _said:
 		_said = t
 		g._ev([Game.EV_NOTE, t, daze > 0.0])
@@ -291,6 +325,18 @@ func _tick_kids(d: float) -> void:
 					m.mode = Game.CHASE
 					m.hunt = true
 					g._ev([Game.EV_PUFF, e.pos, Color("8a6a4c"), 8])
+		elif e.kind == Data.TENT:   # bate no chão em linha, na direção de quem está perto
+			e.timer -= d
+			if e.timer <= 0.0:
+				e.timer = (3.6 if _solo() else 3.0) - 0.3 * phase
+				var near: PState = null
+				for s in g.alive():
+					if s.pos.distance_to(e.pos) < 15.0 and (near == null or s.pos.distance_to(e.pos) < near.pos.distance_to(e.pos)):
+						near = s
+				if near != null:
+					var dir := (near.pos - e.pos).normalized() if near.pos.distance_to(e.pos) > 0.3 else Vector2.DOWN
+					e.yaw = atan2(dir.x, dir.y)
+					_strip(e.pos, dir, 8.0, 1.5, 1.25 if _solo() else 1.0, 0.8)
 		elif e.kind == Data.SHADE and e.vel != Vector2.ZERO:
 			e.pos = _spot(e.pos + e.vel * d, 0.9)
 			e.timer -= d
@@ -306,7 +352,9 @@ func _tick_kids(d: float) -> void:
 			_daze(3.6, "SEM CORTE!", "O rei ficou sozinho! Batam agora")
 		elif b.kind == Data.B_DOG:
 			_daze(3.0, "SOZINHO!", "A matilha caiu! Batam agora")
-	_had = n if b.kind in [Data.B_RAT, Data.B_DOG] else 0
+		elif b.kind == Data.B_SEWER:
+			_daze(4.0, "SEM BRAÇOS!", "Os tentáculos caíram! Batam agora")
+	_had = n if b.kind in [Data.B_RAT, Data.B_DOG, Data.B_SEWER] else 0
 
 func _move(d: float) -> void:
 	if not _jump.is_empty():
@@ -334,7 +382,7 @@ func _move(d: float) -> void:
 	if _run != Vector2.ZERO:
 		b.vel = _run
 	else:
-		if b.mode == Game.CHASE:
+		if b.mode == Game.CHASE and not (b.kind == Data.B_SEWER and _had > 0):   # com os tentáculos de pé, ele fica no bueiro
 			var to := b.target.pos
 			if b.think <= 0.0:
 				b.think = 0.35
@@ -417,6 +465,9 @@ func _fits(m: String) -> bool:
 				return false
 		"capangas":
 			if g.foes.size() > Data.MAX_FOES - 20:
+				return false
+		"bote", "tapa", "marca", "onda", "pocas", "enchente":   # protegido pelos tentáculos, ele só cospe lodo
+			if b.kind == Data.B_SEWER and _had > 0:
 				return false
 	return m in BLIND or g.world.sees(b.pos, b.target.pos)
 
@@ -515,7 +566,10 @@ func _tick_marks(d: float) -> void:
 			marks.remove_at(k)
 		elif m["t"] <= 0.0:
 			marks.remove_at(k)
-			_warn(s.pos, 3.0, 0.65, 0.0, 1.3)["bill"] = true
+			if m.has("sewer"):   # estoura em quem está perto e deixa uma poça de lodo
+				_warn(s.pos, 3.2, 0.5, 7.0, 1.0)
+			else:
+				_warn(s.pos, 3.0, 0.65, 0.0, 1.3)["bill"] = true
 
 func siege_r() -> float:
 	return lerpf(siege["r0"], siege["r1"], clampf(float(siege["t"]) / float(siege["l"]), 0.0, 1.0))
@@ -1002,3 +1056,172 @@ func _m_prensa() -> void:
 				var c: Vector2 = o["c"] + side * (k * 5.2 + 2.6 * (half % 2))
 				_strip(c - o["d"] * 10.0, o["d"], 20.0, 2.5, 1.0 / _k(), 1.1))
 	_do(0.9, func() -> void: b.mode = Game.REST)
+
+# ── A Coisa do Bueiro: a quarta noite ───────────────────────────────────────
+
+## Afunda no bueiro do meio e põe os tentáculos para fora. Enquanto houver um de pé, quase nada entra.
+func _m_bracos() -> void:
+	_do(0.0, func() -> void:
+		_tell()
+		g._ev([Game.EV_ROAR])
+		var to := _spot(g.zone_c, 2.2)
+		b.mode = Game.LUNGE
+		_jump = {"a": b.pos, "b": to, "t": 0.0, "l": 0.9, "top": 4.0})
+	_do(1.1, func() -> void:
+		var n := clampi(1 + g.states.size(), 2, 5)
+		var a0 := randf() * TAU
+		for k in n:
+			var e := g._spawn(Data.TENT, false, _spot(b.pos + Vector2.from_angle(a0 + TAU * k / n) * 7.5, 1.0))
+			e.max_hp = b.max_hp * (0.03 if _solo() else 0.022)
+			e.hp = e.max_hp
+			e.dmg = 0.0
+			e.hunt = true
+			e.mode = Game.CHASE
+			e.timer = 1.6 + k * 0.5
+			kids.append(e)
+			g._ev([Game.EV_PUFF, e.pos, Color("6f9a52"), 18])
+		_had = n)
+	_do(0.5, func() -> void: b.mode = Game.REST)
+
+## Bolhas de lodo que seguem devagar.
+func _m_lodo() -> void:
+	_do(0.0, _tell)
+	for k in 2 + int(phase > 0):
+		_do(0.6, func() -> void: _fan(Data.BUBBLE, 3 + phase, 0.9, 5.5, 4.5, 0.6))
+	_do(0.5, func() -> void: b.mode = Game.REST)
+
+## Tapa de tentáculo à frente.
+func _m_tapa() -> void:
+	var w := 0.9 / _k()
+	_do(0.0, func() -> void: _cone(b.r + 4.5, w, 1.2))
+	_do(w, func() -> void: b.mode = Game.LUNGE)
+	_do(0.5, func() -> void: b.mode = Game.REST)
+
+## Bote em linha reta, avisado.
+func _m_bote() -> void:
+	_charge(0.0, 0.85 / _k(), 11.0, 15.0, 0.6)
+	_do(0.5, func() -> void: b.mode = Game.REST)
+
+## Marca alguém: quando estoura, pega quem estiver perto e deixa lodo no chão. Em turma, espalhem-se.
+func _m_marca() -> void:
+	_do(0.0, func() -> void:
+		_tell()
+		var up := g.alive()
+		up.shuffle()
+		for s in up.slice(0, 1 if up.size() < 3 else 2):
+			marks.append({"s": s, "t": 4.0, "sewer": true})
+			g._ev([Game.EV_MARK, s.id, 3.2, 4.0, "ESPALHEM!" if not _solo() else "LEVE PARA LONGE!"]))
+	_do(0.8, func() -> void: b.mode = Game.CHASE)
+
+## A onda cai em cima de alguém e se divide entre quem estiver junto. Sozinho, ela é do tamanho de um.
+func _m_onda() -> void:
+	_do(0.0, func() -> void:
+		_tell()
+		var s: PState = g.alive().pick_random()
+		stacks.append({"s": s, "t": 4.5})
+		g._ev([Game.EV_STACK, s.id, 3.2, 4.5]))
+	_do(1.0, func() -> void: b.mode = Game.CHASE)
+
+## Poças que enchem: cada uma precisa de alguém dentro quando o tempo acaba. Todas tampadas: ele fica tonto.
+func _m_pocas() -> void:
+	var t := 7.0 if _solo() else 6.0
+	_do(0.0, func() -> void:
+		_tell()
+		var n := clampi(g.alive().size(), 1, 3)
+		var r := 2.6 if _solo() else 2.1
+		var pools: Array[Dictionary] = []
+		var a0 := randf() * TAU
+		for k in n:
+			var p := _spot(g.zone_c + Vector2.from_angle(a0 + TAU * k / n) * randf_range(6.0, maxf(6.5, minf(11.0, g.zone_r - r - 1.5))), r)
+			pools.append({"p": p, "r": r})
+			g._ev([Game.EV_SOAK, p, r, t, k == 0])
+		soaks.append({"pools": pools, "t": t}))
+	_do(t if _solo() else 1.2, func() -> void: b.mode = Game.REST)   # sozinho, ele espera você chegar lá
+
+## Enchente: o círculo inteiro alaga, menos as ilhas.
+func _m_enchente() -> void:
+	var t := 5.5
+	var stay := 3.0
+	_do(0.0, func() -> void:
+		_tell()
+		g._ev([Game.EV_ROAR])
+		var n := 2 if _solo() else clampi(g.alive().size(), 2, 3)
+		var r := 3.2 if _solo() else 2.3 + 0.25 * g.alive().size()
+		var isles: Array[Dictionary] = []
+		var a0 := randf() * TAU
+		for k in n:
+			var p := _spot(g.zone_c + Vector2.from_angle(a0 + TAU * k / n) * randf_range(6.5, maxf(7.0, minf(12.0, g.zone_r - r - 1.5))), r)
+			isles.append({"p": p, "r": r})
+			g._ev([Game.EV_SAFE, p, r, t + stay, k == 0])
+		floods.append({"isles": isles, "t": t, "stay": stay, "tick": 0.0})
+		b.mode = Game.REST)
+	if not _solo():   # em turma ele ainda cospe lodo enquanto a água sobe
+		_do(1.6, func() -> void: _fan(Data.BUBBLE, 4, 1.0, 5.0, 4.0, 0.6))
+	_do(t + stay - (0.0 if _solo() else 1.6), func() -> void: b.mode = Game.CHASE)
+
+func _tick_soaks(d: float) -> void:
+	for k in range(soaks.size() - 1, -1, -1):
+		var q := soaks[k]
+		q["t"] -= d
+		if q["t"] > 0.0:
+			continue
+		soaks.remove_at(k)
+		var open := 0
+		for pool: Dictionary in q["pools"]:
+			var full := false
+			for s in g.alive():
+				full = full or s.pos.distance_to(pool["p"]) < float(pool["r"]) + 0.3
+			if full:
+				g._ev([Game.EV_PUFF, pool["p"], Color("7dff8a"), 14])
+			else:
+				open += 1
+				g._ev([Game.EV_BLAST, pool["p"], pool["r"], 0.0])
+		if open > 0:   # poça aberta transborda em todo mundo
+			for s in g.alive():
+				g._hurt(s, _hit * 0.75 * open)
+		elif b != null and not b.dead:
+			_daze(3.6, "ENTUPIU!", "As poças entupiram! Batam agora")
+
+func _tick_stacks(d: float) -> void:
+	for k in range(stacks.size() - 1, -1, -1):
+		var q := stacks[k]
+		var s: PState = q["s"]
+		q["t"] -= d
+		if q["t"] > 0.0:
+			continue
+		stacks.remove_at(k)
+		if s.downed or not g.states.has(s.id):
+			continue
+		var up := g.alive()
+		var inside := up.filter(func(o: PState) -> bool: return o.pos.distance_to(s.pos) < 3.4)
+		var need := mini(up.size(), 3)
+		var each := _hit * 1.05 * need / maxf(1.0, inside.size())
+		g._ev([Game.EV_BLAST, s.pos, 3.2, 0.0])
+		for o: PState in inside:
+			g._hurt(o, each)
+
+func _tick_floods(d: float) -> void:
+	for k in range(floods.size() - 1, -1, -1):
+		var q := floods[k]
+		q["t"] -= d
+		if q["t"] > 0.0:
+			continue
+		var fresh: bool = not q.has("lit")
+		if fresh:
+			q["lit"] = true
+			var isl: Array[Vector3] = []
+			for i: Dictionary in q["isles"]:
+				isl.append(Vector3(i["p"].x, i["p"].y, i["r"]))
+			g._ev([Game.EV_FLOOD, g.zone_c, minf(g.zone_r + 1.0, 40.0), q["stay"], isl])
+		q["tick"] -= d
+		if q["tick"] <= 0.0:
+			q["tick"] = 0.5
+			for s in g.alive():
+				var dry := false
+				for i: Dictionary in q["isles"]:
+					dry = dry or s.pos.distance_to(i["p"]) < float(i["r"]) + 0.3
+				if not dry:
+					g._hurt(s, _hit * (1.3 if fresh else 0.35))
+		q["stay"] -= d
+		if q["stay"] <= 0.0:
+			floods.remove_at(k)

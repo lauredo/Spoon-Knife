@@ -8,7 +8,8 @@ extends Node3D
 enum { EV_DEATH, EV_DROP, EV_TAKE, EV_BOOM, EV_POI, EV_RESTOCK, EV_ITEM, EV_PHASE,
 	EV_CHARGE, EV_HURT, EV_DOWN, EV_UP, EV_PAUSE, EV_ROAR, EV_ALERT, EV_ZAP, EV_BLOCK, EV_ACT,
 	EV_BOSS, EV_AIM, EV_WARN, EV_BLAST, EV_BONK, EV_GUN, EV_TELL, EV_SLAIN,
-	EV_NOTE, EV_GUARD, EV_PUFF, EV_MARK, EV_FORCE, EV_WAVE, EV_LASER, EV_CONE, EV_SIEGE, EV_STRIP, EV_CLOSE }
+	EV_NOTE, EV_GUARD, EV_PUFF, EV_MARK, EV_FORCE, EV_WAVE, EV_LASER, EV_CONE, EV_SIEGE, EV_STRIP, EV_CLOSE,
+	EV_SOAK, EV_SAFE, EV_FLOOD, EV_STACK }
 enum { IDLE, CHASE, WIND, LUNGE, REST, HOME }   # humor dos bichos
 enum { COIN, FOOD }
 
@@ -52,6 +53,9 @@ var warns: Array[Dictionary] = []   # avisos de perigo na tela {p, r, t}
 var embers: Array = [0, 0, 0]   # bênçãos dos acampamentos, valem para a turma
 var opened := 0
 var boss_frac := -1.0
+var raid := 0                   # quarta noite: 0 ainda não, 1 lutando com a Coisa do Bueiro, 2 venceram
+var _raid_next := false         # o chefe da terceira noite caiu: depois do respiro vem a quarta
+var lures: Array[Dictionary] = []   # lugares onde é bom estar (poça a encher, ilha na enchente): {p, r, t, who}
 
 var foes: Array[Ent] = []
 var shots: Array[Ent] = []
@@ -117,6 +121,7 @@ func setup(seed_value: int, map_id := "parque") -> void:
 		kinds.append(Data.HOLE)
 	if Data.B_KNIFE in kinds:
 		kinds.append(Data.SHADE)
+	kinds.append_array([Data.B_SEWER, Data.TENT])   # a quarta noite vem em qualquer mapa
 	for k: int in kinds:
 		_mms[k] = _make_mm(Foes.make(k), Data.MAX_ENEMIES if not Data.is_boss(k) and not Data.is_champ(k) else 6, Foes.mat(k))
 	for q: Array in [[Data.ARROW, Models.arrow()], [Data.ORB, Models.orb(Color("fff3c4"))], [Data.FIRE, Models.orb(Color("ff8a3a"))], [Data.BULLET, Props.bullet()], [Data.HAMMER, Models.hammer()],
@@ -280,8 +285,11 @@ func _tick_phase(d: float) -> void:
 	elif dawn_t > 0.0:
 		dawn_t -= d
 		if dawn_t <= 0.0:
-			_dawn()
-	elif _boss == null and clock >= Data.BOSS_AT:
+			if _raid_next:
+				_raid_start()
+			else:
+				_dawn()
+	elif _boss == null and clock >= Data.BOSS_AT and raid == 0:
 		_call_boss()
 
 func _nightfall() -> void:
@@ -313,10 +321,12 @@ func _boss_down(at: Vector2) -> void:
 	_boss = null
 	boss.gone()
 	stats["bosses"] = int(stats.get("bosses", 0)) + 1
-	if day >= Data.DAYS:
+	if raid == 1:
+		raid = 2
 		_finish(true)
 		return
-	_ev([EV_SLAIN, at])
+	_raid_next = day >= Data.DAYS
+	_ev([EV_SLAIN, at, _raid_next])
 	for k in 14 + 4 * day:
 		_drop(at + Vector2.from_angle(randf() * TAU) * randf_range(1.0, 5.0), COIN, 4 + day)
 	_drop(at, FOOD, 40)
@@ -326,7 +336,21 @@ func _boss_down(at: Vector2) -> void:
 			_give_item(s, _rare(2))
 	_queue.append(["CHEFE DERRUBADO!", "trofeu"])
 	_queue.append(["ARMA DO CHEFE!", "arma"])
-	dawn_t = 6.0
+	dawn_t = 6.0 if not _raid_next else 10.0
+
+## A quarta noite: o mapa já é de vocês, e do bueiro do meio sai a Coisa.
+func _raid_start() -> void:
+	_raid_next = false
+	dawn_t = 0.0
+	raid = 1
+	early = false
+	for s: PState in states.values():
+		if s.downed:
+			_raise(s)
+	_boss = _spawn(Data.B_SEWER, true, world.resolve(zone_c, 2.2))
+	boss.start(_boss)
+	boss_t = 0.0
+	_ev([EV_BOSS, Data.B_SEWER, false])
 
 func _dawn() -> void:
 	clock = 0.0
@@ -375,7 +399,7 @@ func _tick_zone(d: float) -> void:
 	else:
 		if _boss != null:
 			boss_t += d
-		var goal: float = _fog_at(Data.FOG_BOSS, boss_t if _boss != null else 0.0, Data.FOG[-1][2])
+		var goal: float = _fog_at(boss_fog(), boss_t if _boss != null else 0.0, Data.FOG[-1][2])
 		zone_r = move_toward(zone_r, goal, 9.0 * d)   # gongo cedo: fecha depressa, mas dá para correr
 	_fog_acc += d
 	if _fog_acc < 0.5:
@@ -385,9 +409,12 @@ func _tick_zone(d: float) -> void:
 		return
 	for s in alive():
 		if in_fog(s.pos):   # nem escudo nem esquiva seguram
-			s.hp -= s.max_hp * 0.5 * (0.10 + 0.012 * maxf(0.0, boss_t - float(Data.FOG_BOSS[-1][1])) if _boss != null else 0.035 + 0.01 * day)   # tudo fechado: nem a cura aguenta
+			s.hp -= s.max_hp * 0.5 * (0.10 + 0.012 * maxf(0.0, boss_t - float(boss_fog()[-1][1])) if _boss != null else 0.035 + 0.01 * day)   # tudo fechado: nem a cura aguenta
 			if s.hp <= 0.0:
 				_fall(s)
+
+func boss_fog() -> Array:
+	return Data.FOG_RAID if raid > 0 else Data.FOG_BOSS
 
 func in_fog(p: Vector2) -> bool:
 	return p.distance_to(zone_c) > zone_r + 0.6
@@ -395,12 +422,12 @@ func in_fog(p: Vector2) -> bool:
 ## O próximo círculo, para desenhar no mapa.
 func next_zone() -> float:
 	if night:
-		return Data.FOG_BOSS[0][2] if boss_frac >= 0.0 and boss_t < float(Data.FOG_BOSS[0][1]) else (Data.FOG[-1][2] if boss_frac < 0.0 else 0.0)
+		return boss_fog()[0][2] if boss_frac >= 0.0 and boss_t < float(boss_fog()[0][1]) else (Data.FOG[-1][2] if boss_frac < 0.0 else 0.0)
 	return Data.FOG[0][2] if clock < float(Data.FOG[0][1]) else Data.FOG[1][2]
 
 ## O que está acontecendo com a névoa: [texto, é urgente?]
 func fog_note() -> Array:
-	var steps: Array = Data.FOG_BOSS if boss_frac >= 0.0 else Data.FOG
+	var steps: Array = boss_fog() if boss_frac >= 0.0 else Data.FOG
 	if night and boss_frac < 0.0:
 		return ["", false]
 	var t := boss_t if boss_frac >= 0.0 else clock
@@ -640,7 +667,11 @@ func _spawn(kind: int, big: bool, at: Vector2, tier := 0, elite := false) -> Ent
 		k *= 3.2
 		e.elite = true
 	e.r = float(def["r"]) * (1.35 if elite else 1.0)
-	if big:
+	if big and kind == Data.B_SEWER:
+		e.max_hp = Data.RAID_HP * _team_k(1.0) * (1.0 + MAP_HP * lvl)
+		e.dmg = Data.RAID_DMG
+		e.mode = CHASE
+	elif big:
 		e.max_hp = Data.BOSS_HP[day - 1] * _team_k(1.0) * (1.0 + MAP_HP * lvl)
 		e.dmg = Data.BOSS_DMG[day - 1]
 		e.mode = CHASE
@@ -918,7 +949,7 @@ func _tick_foes(d: float) -> void:
 				grid[c] = [e]
 	var walled := not world.walls.is_empty()
 	for e: Ent in foes.duplicate():
-		if e.dead or e == _boss or champs.has(e.id) or e.kind == Data.HOLE or e.kind == Data.SHADE:   # toca e sombra: quem cuida é o chefe
+		if e.dead or e == _boss or champs.has(e.id) or e.kind == Data.HOLE or e.kind == Data.SHADE or e.kind == Data.TENT:   # toca e sombra: quem cuida é o chefe
 			continue
 		if e.burn_t > 0.0:
 			e.burn_t -= d
@@ -1214,7 +1245,7 @@ func _fall(s: PState) -> void:
 
 func _check_wipe() -> void:
 	if running and not over and alive().is_empty():
-		_finish(false)
+		_finish(raid > 0)   # caíram na quarta noite: as três primeiras continuam vencidas
 
 func _raise(s: PState) -> void:
 	s.downed = false
@@ -1294,14 +1325,24 @@ func _roll(s: PState, team := true) -> Array:
 		w.remove_at(k)
 	return out
 
-## Duas armas que você não tem, e a opção de ficar com a sua, mais forte.
+## Duas armas que você não tem e sempre um atributo: trocar de arma nunca é obrigatório.
 func _roll_weapon(s: PState) -> Array:
 	var out: Array = []
 	for k in Data.WEAPONS[s.cls].size():
 		if s.lv("w") != k + 1:
 			out.append("w%d" % (k + 1))
 	out.shuffle()
-	return out.slice(0, 2 if s.lv("arma") < 6 else 3) + (["arma"] if s.lv("arma") < 6 else [])
+	out = out.slice(0, 2)
+	var mine: Array = Data.UPS.keys().filter(func(id: String) -> bool: return Data.UPS[id]["kind"] == "seu" and s.lv(id) < int(Data.UPS[id]["max"]))
+	if not mine.is_empty():
+		out.append(mine.pick_random())
+	elif s.lv("arma") < 6:
+		out.append("arma")
+	else:
+		var any := _roll(s, false).filter(func(id: String) -> bool: return not id.begins_with("w"))
+		if not any.is_empty():
+			out.append(any[0])
+	return out
 
 ## Três troféus de mini chefe, dos que ainda cabem.
 func _roll_trophy(s: PState) -> Array:
@@ -1400,17 +1441,17 @@ func _finish(win: bool) -> void:
 	var ks := {}
 	for s: PState in states.values():
 		ks[s.id] = s.kills
-	_end.rpc(win, day, night, ks)
+	_end.rpc(win, day, night, ks, raid)
 
 @rpc("authority", "call_local", "reliable")
-func _end(win: bool, d: int, n: bool, ks: Dictionary) -> void:
+func _end(win: bool, d: int, n: bool, ks: Dictionary, rd := 0) -> void:
 	over = true
 	running = false
 	paused = false
 	hud.hide_offer()
 	var nights := 3 if win else d - 1
 	var kills := int(ks.get(me, 0))
-	var earned := int((kills * 0.4 + nights * 20 + (80 if win else 0)) * (1.0 + 0.5 * int(Data.MAPS[map]["nivel"])))
+	var earned := int((kills * 0.4 + nights * 20 + (80 if win else 0) + (150 if rd == 2 else 0)) * (1.0 + 0.5 * int(Data.MAPS[map]["nivel"])))
 	var opened_map := Meta.beat(map) if win else ""
 	Meta.caps += earned
 	Meta.wins += int(win)
@@ -1424,7 +1465,7 @@ func _end(win: bool, d: int, n: bool, ks: Dictionary) -> void:
 		for r: Raccoon in racs.values():
 			r.downed = false
 			r.dance = true
-	hud.show_end(win, d, n, earned, opened_map)
+	hud.show_end(win, d, n, earned, opened_map, rd)
 	if opened_map != "" and is_host:
 		Net.choose_map(opened_map)
 
@@ -1724,13 +1765,20 @@ func _on_event(e: Array) -> void:
 			boss_kind = e[1]
 			_shake = 1.0
 			hud.show_boss(boss_kind)
-			hud.banner(Data.ENEMIES[boss_kind]["name"], Data.BOSS_TIP[boss_kind], Color("ff7468"), 3.6)
+			if boss_kind == Data.B_SEWER:
+				raid = 1
+				hud.banner("QUARTA NOITE: A COISA DO BUEIRO", Data.BOSS_TIP[boss_kind], Color("9dff8a"), 4.5)
+			else:
+				hud.banner(Data.ENEMIES[boss_kind]["name"], Data.BOSS_TIP[boss_kind], Color("ff7468"), 3.6)
 			Sfx.play("boss_roar", 0.0)
 			boss_t = 0.0
 			_set_gong(0)
 		EV_SLAIN:
 			fx.pillar(e[1], 2.4, Color("ffd257"))
-			hud.banner("CHEFE DERRUBADO!", "O sol já vem. Peguem o tesouro.", Color("ffdf85"))
+			if e.size() > 2 and e[2]:
+				hud.banner("O MAPA É DE VOCÊS!", "Mas o bueiro do meio está tremendo... Peguem o tesouro e se preparem.", Color("ffdf85"), 4.0)
+			else:
+				hud.banner("CHEFE DERRUBADO!", "O sol já vem. Peguem o tesouro.", Color("ffdf85"))
 			Sfx.play("vitoria", -4.0)
 		EV_HURT:
 			if racs.has(e[1]):
@@ -1799,6 +1847,32 @@ func _on_event(e: Array) -> void:
 			hud.toast("Cerco de fogo! Não encostem no anel.", Color("ff9d6a"))
 		EV_CLOSE:
 			hud.toast("A névoa está fechando depressa! Corram para o chefe.", Color("d9a8ff"))
+		EV_SOAK:   # poça que precisa de alguém dentro
+			fx.ring(e[1], e[2], Color("7dff8a"), 4, e[3])
+			lures.append({"p": e[1], "r": float(e[2]), "t": float(e[3])})
+			if e[4]:
+				hud.toast("Poças verdes! Alguém dentro de cada uma." if states.size() > 1 else "Poça verde! Fique dentro dela.", Color("9dff8a"))
+				Sfx.play("ice", -6.0, 0.6)
+		EV_SAFE:   # ilha que fica seca na enchente
+			fx.ring(e[1], e[2], Color("ffe9a8"), 4, e[3])
+			lures.append({"p": e[1], "r": float(e[2]), "t": float(e[3])})
+			if e[4]:
+				hud.toast("A enchente vem aí! Subam nas ilhas.", Color("8fd0ff"))
+				Sfx.play("boss_roar", -6.0, 0.7)
+		EV_FLOOD:
+			fx.ring(e[1], e[2], Color("3f86d8"), 13, e[3])
+			for q: Vector3 in e[4]:   # as ilhas por cima da água
+				fx.ring(Vector2(q.x, q.y), q.z, Color("ffe9a8"), 4, e[3])
+			_shake = maxf(_shake, 0.5)
+			Sfx.play("explode", -6.0, 0.5)
+		EV_STACK:   # todos juntos dividem a onda
+			if racs.has(e[1]):
+				fx.ring(states[e[1]].pos, e[2], Color("7dff8a"), 4, e[3])
+				fx.follow(racs[e[1]])
+				fx.word(states[e[1]].pos, "JUNTEM!" if states.size() > 1 else "AGUENTA!", Color("9dff8a"))
+				lures.append({"p": states[e[1]].pos, "r": float(e[2]), "t": float(e[3]), "who": e[1]})
+				if states.size() > 1:
+					hud.toast("Juntem-se com %s para dividir a onda!" % (states[e[1]].name if e[1] != me else "você"), Color("9dff8a"))
 		EV_STRIP:
 			var n := int(float(e[3]) / 1.4)
 			for k in n:
@@ -2175,6 +2249,10 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 	for e in foes:
 		if e.mode != IDLE and (fight == null or e.pos.distance_squared_to(s.pos) < fight.pos.distance_squared_to(s.pos)):
 			fight = e
+	if raid == 1 and boss._had > 0:   # tentáculo de pé: é nele que se bate
+		for e in foes:
+			if e.kind == Data.TENT and (fight == null or fight.kind != Data.TENT or e.pos.distance_squared_to(s.pos) < fight.pos.distance_squared_to(s.pos)):
+				fight = e
 	var fd := fight.pos.distance_to(s.pos) if fight != null else 99.0
 	s.atk = fight != null and fd < (3.4 if s.cls == "paladino" else 12.0)
 	if fight != null:
@@ -2196,6 +2274,15 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 			if want and s.can(k):
 				skill(k, fight.pos if fight != null else s.pos)
 				break
+	var lure: Dictionary = {}
+	for h in lures:
+		if h.get("who", -1) != me and (lure.is_empty() or s.pos.distance_to(h["p"]) < s.pos.distance_to(lure["p"])):
+			lure = h
+	if not lure.is_empty() and not s.downed:
+		var v: Vector2 = lure["p"] - s.pos
+		if v.length() > float(lure["r"]) * 0.45:
+			return v.normalized()
+		return Vector2.ZERO
 	var flee := Vector2.ZERO
 	for h in warns:
 		var w: Vector2 = s.pos - h["p"]
@@ -2243,6 +2330,8 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 			goal = o.pos
 	if _boss != null and s.hp > s.max_hp * 0.35 and goal.distance_to(s.pos) > 6.0:
 		goal = _boss.pos + (s.pos - _boss.pos).normalized() * (3.0 if s.cls == "paladino" else 8.0)
+	if raid == 1 and fight != null and fight.kind == Data.TENT:
+		goal = fight.pos + (s.pos - fight.pos).normalized() * (2.5 if s.cls == "paladino" else 7.0)
 	if s.pos.distance_to(zone_c) > zone_r - 3.0:
 		goal = zone_c
 	if not world.sees(s.pos, goal, 0.36):
@@ -2304,12 +2393,22 @@ func _process(d: float) -> void:
 		r.status(s.shield, combat.aura_r(s) if s.cls == "paladino" and (s.mode == 0 or s.on("consagra")) else 0.0, s.on("consagra"), s.cast > 0.0 and s.cls == "black")
 		r.stance(s.mode)
 		if s.lv("w") > 0 and randf() < 0.22:
-			fx.puffs(r.tip(), 1, s.weapon()["cor"], 0.7, 0.15, true)
+			if s.el() == "raio":   # arma do trovão: estala na ponta, sem fumaça
+				fx.sparks(r.tip(), 1, 0.35)
+			else:
+				fx.puffs(r.tip(), 1, s.weapon()["cor"], 0.7, 0.15, true)
 	for k in range(warns.size() - 1, -1, -1):
 		if not paused:
 			warns[k]["t"] -= d
 		if warns[k]["t"] <= 0.0:
 			warns.remove_at(k)
+	for k in range(lures.size() - 1, -1, -1):
+		if not paused:
+			lures[k]["t"] -= d
+		if lures[k].has("who") and states.has(lures[k]["who"]):
+			lures[k]["p"] = states[lures[k]["who"]].pos
+		if lures[k]["t"] <= 0.0:
+			lures.remove_at(k)
 	_draw_ents(d)
 	_draw_drops(d)
 	_draw_aim()

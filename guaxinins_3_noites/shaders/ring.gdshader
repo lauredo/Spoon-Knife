@@ -81,6 +81,9 @@ void fragment() {
 	} else if (style == 12) {   // vento: anéis abrindo
 		float q = fract(TIME * 1.8 - r * 2.5);
 		a = smoothstep(0.75, 1.0, 1.0 - q) * step(r, 1.0) * (0.55 - 0.3 * r) * smoothstep(0.0, 0.1, t) * smoothstep(1.0, 0.85, t);
+	} else if (style == 13) {   // enchente: água que sobe, ondula e baixa
+		float wave = 0.5 + 0.5 * sin(r * 38.0 - TIME * 3.5) * sin(atan(p.y, p.x) * 7.0 + TIME * 1.3);
+		a = step(r, 1.0) * (0.42 + 0.16 * wave + 0.35 * smoothstep(0.96, 1.0, r)) * smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.8, t);
 	} else {
 		float edge = max(step(0.90, abs(p.x)), step(0.97, abs(p.y)));
 		a = 0.16 + 0.65 * edge + 0.30 * step(UV.y, t);
