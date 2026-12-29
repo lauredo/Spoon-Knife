@@ -16,7 +16,9 @@ void vertex() {
 	vcol = pow(COLOR.rgb, vec3(2.2));
 	vglow = 1.0 - COLOR.a;
 	vfx = INSTANCE_CUSTOM.yw;
-	VERTEX = deform(VERTEX, INSTANCE_CUSTOM, MODEL_MATRIX[3].xyz, TIME);
+	vec3 nn = NORMAL;
+	VERTEX = deform(VERTEX, nn, INSTANCE_CUSTOM, UV, UV2, MODEL_MATRIX[3].xyz, TIME);
+	NORMAL = nn;
 	wpos = (MODEL_MATRIX * vec4(VERTEX, 1.0)).xyz;
 }
 

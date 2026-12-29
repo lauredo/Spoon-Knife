@@ -8,6 +8,7 @@ var _pool: Array[AudioStreamPlayer] = []
 var _last: Dictionary = {}
 var _pick: Dictionary = {}
 var _next := 0
+var _turn := 0
 
 func _enter_tree() -> void:
 	for b: String in ["Musica", "Efeitos"]:
@@ -41,13 +42,14 @@ func volume() -> void:
 		AudioServer.set_bus_volume_db(i, linear_to_db(maxf(b[1], 0.0001)))
 		AudioServer.set_bus_mute(i, b[1] < 0.01)
 
-func play(n: String, db := 0.0, pitch := 1.0, gap_ms := 50) -> void:
+## Devolve o tocador e a vez dele, para quem quiser calar o som antes do fim (hush).
+func play(n: String, db := 0.0, pitch := 1.0, gap_ms := 50) -> Array:
 	if not _streams.has(n):
 		push_warning("som inexistente: " + n)
-		return
+		return []
 	var now := Time.get_ticks_msec()
 	if now - int(_last.get(n, -9999)) < gap_ms:
-		return
+		return []
 	_last[n] = now
 	var takes: Array = _streams[n]
 	var k := int(_pick.get(n, 0))
@@ -56,7 +58,15 @@ func play(n: String, db := 0.0, pitch := 1.0, gap_ms := 50) -> void:
 	_pick[n] = k
 	var p := _pool[_next]
 	_next = (_next + 1) % _pool.size()
+	_turn += 1
+	p.set_meta("turn", _turn)
 	p.stream = takes[k]
 	p.volume_db = db
 	p.pitch_scale = pitch * randf_range(0.96, 1.04)
 	p.play()
+	return [p, _turn]
+
+func hush(who: Variant) -> void:
+	if who is Array and who.size() == 2 and who[0].playing and who[0].get_meta("turn") == who[1]:
+		var tw := create_tween()
+		tw.tween_property(who[0], "volume_db", -50.0, 0.15)

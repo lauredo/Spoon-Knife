@@ -4,7 +4,7 @@ extends Node
 ## Jogar sozinho usa o mesmo caminho, sem rede: há um jeito só de o jogo funcionar.
 
 signal changed
-signal started(seed_value: int)
+signal started(seed_value: int, map_id: String)
 signal everyone_ready
 signal back_to_lobby
 signal left(id: int)
@@ -12,18 +12,22 @@ signal closed(reason: String)
 
 const PORT := 24817
 const MAX_PLAYERS := 4
-const VERSION := 3   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
+const VERSION := 5   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
 
 var players: Dictionary = {}   # id -> {name, color, meta}
+var map := "parque"            # escolha do anfitrião ("" = sortear)
 var in_run := false
 var online := false
 var bot := false               # --bot: joga sozinho (testes)
+var bot_gong := false          # --gongo: o robô também chama o chefe
 var _loaded: Dictionary = {}
 var _wait := 0.0
 var _linking := 0.0           # esperando o anfitrião responder
 
 func _ready() -> void:
 	bot = "--bot" in OS.get_cmdline_user_args()
+	bot_gong = "--gongo" in OS.get_cmdline_user_args()
+	map = Meta.map
 	Rooms.hosted.connect(_on_room)
 	Rooms.joined.connect(_on_lobby)
 	Rooms.failed.connect(_drop)
@@ -156,6 +160,7 @@ func _register(nm: String, meta: Dictionary, cls: String, version: int) -> void:
 	while c in used:
 		c += 1
 	players[id] = _clean(nm, meta, c, cls)
+	_set_map.rpc_id(id, map)
 	_sync.rpc(players)
 	changed.emit()
 
@@ -179,13 +184,28 @@ func start_run() -> void:
 	if multiplayer.is_server():
 		_loaded.clear()
 		_wait = 30.0
-		_start.rpc(randi() % 1000000)
+		_start.rpc(randi() % 1000000, map if map != "" else Meta.open_maps().pick_random())
+
+## Só o anfitrião escolhe o mapa; a sala inteira vê.
+func choose_map(id: String) -> void:
+	Meta.map = id
+	Meta.save()
+	map = id
+	if online and multiplayer.is_server():
+		_set_map.rpc(id)
+	else:
+		changed.emit()
 
 @rpc("authority", "call_local", "reliable")
-func _start(seed_value: int) -> void:
+func _set_map(id: String) -> void:
+	map = id if Data.MAPS.has(id) else ""
+	changed.emit()
+
+@rpc("authority", "call_local", "reliable")
+func _start(seed_value: int, map_id: String) -> void:
 	Rooms.open_doors(false)
 	in_run = true
-	started.emit(seed_value)
+	started.emit(seed_value, map_id if Data.MAPS.has(map_id) else "parque")
 
 ## Cada um avisa quando terminou de montar o parque; só então a horda começa.
 func loaded() -> void:

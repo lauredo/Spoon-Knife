@@ -26,11 +26,40 @@ var _dash := 0.0
 var _flash := 0.0
 var _yaw := 0.0
 var speed := 0.0
+var vel := Vector2.ZERO
+var _run := 0.0
+var _way := Vector2(0, 1)
+var _sway := 0.0
+var _drag := 0.0
+var _last_yaw := 0.0
 var downed := false
 var dance := false
 var cls := "paladino"
 var casting := false
 var _act := 0.0
+var mode := 0
+var _weapon: Node3D
+var _shield: Node3D
+# Golpe em andamento: _sw de 0 a 1; a pose vai de "a" até "b" (ver SWINGS)
+var _sw := 1.0
+var _sw_len := 0.4
+var _sw_name := "corte0"
+var _pose := PackedFloat32Array([0, 0, 0, 0, 0])
+var _pose_from := PackedFloat32Array([0, 0, 0, 0, 0])
+var _pose_w := 0.0
+var _w_from := 0.0
+var _trail_mi: MeshInstance3D
+var _trail: Array[Dictionary] = []   # {a, b, t}: base e ponta da lâmina
+
+## Golpes da espada: lado e altura do braço, giro do quadril, inclinação do corpo e passo à frente.
+## O corpo puxa, o braço segue, e um golpe começa onde o anterior acabou.
+const SWINGS := {
+	"corte0": [[1.60, 0.55, 0.65, -0.10, -0.10], [-1.05, -0.10, -0.65, 0.20, 0.30]],
+	"corte1": [[-1.20, 0.25, -0.75, -0.08, -0.08], [1.35, 0.05, 0.60, 0.18, 0.30]],
+	"corte2": [[1.90, 0.35, 1.10, -0.12, -0.12], [0.95, -0.02, -TAU - 0.25, 0.10, 0.24]],
+	"arremesso": [[0.30, 2.30, 0.35, -0.24, -0.16], [-0.15, -0.30, -0.30, 0.34, 0.32]],
+	"ergue": [[0.25, 0.40, 0.10, 0.08, 0.0], [0.08, 1.45, 0.0, -0.12, 0.0]],
+}
 var _bubble: MeshInstance3D
 var _aura: MeshInstance3D
 var _aura_mat: ShaderMaterial
@@ -95,11 +124,14 @@ func setup(cls_id: String, color_i: int, tag: String, is_me: bool) -> void:
 	w.position = Vector3(0, -0.34, 0.10)
 	w.rotation_degrees = {"paladino": Vector3(62, 0, 0), "bardo": Vector3(8, 0, 0), "white": Vector3(10, 0, 0), "black": Vector3(10, 0, 0)}[cls]
 	_arms[1].add_child(w)
+	_weapon = w
 	if cls == "paladino":
 		var sh := MB.inst(Models.shield(), MB.toon(0.03))
 		sh.position = Vector3(-0.10, -0.22, 0.20)
 		sh.rotation_degrees = Vector3(0, -28, 0)
 		_arms[0].add_child(sh)
+		_shield = sh
+		_trail_setup()
 	_extras()
 	# Cauda listrada, em gomos encadeados
 	var parent: Node3D = _hip
@@ -145,6 +177,28 @@ func setup(cls_id: String, color_i: int, tag: String, is_me: bool) -> void:
 		_tag.position.y = 3.0
 		add_child(_tag)
 
+var _charm: MeshInstance3D
+var _armed := ""
+
+## Arma de arsenal: a mesma arma da classe, tingida e com o enfeite do elemento.
+func arm(w: Dictionary) -> void:
+	var key: String = w.get("nome", "")
+	if key == _armed:
+		return
+	_armed = key
+	if _charm != null:
+		_charm.queue_free()
+		_charm = null
+	if w.is_empty():
+		return
+	(_weapon as MeshInstance3D).material_override.set_shader_parameter("tint", Color.WHITE.lerp(w["cor"], 0.45))
+	_charm = MB.inst(Models.charm(cls, w["el"], w["cor"]), MB.toon(0.02, 0.0, 0.9))
+	_weapon.add_child(_charm)
+
+## Ponta da arma no mundo, de onde saem as faíscas.
+func tip() -> Vector3:
+	return _weapon.global_transform * Vector3(0, 0.95 if cls != "bardo" else randf_range(-0.6, 0.6), 0)
+
 func _part(b: MB, p: Vector3) -> MeshInstance3D:
 	var mi := MB.inst(b.build(), _mat)
 	mi.position = p
@@ -164,7 +218,7 @@ func set_night(k: float) -> void:
 	_light.light_energy = k * 1.5
 
 func face(dir: Vector2) -> void:
-	if dir.length() > 0.05:
+	if dir.length() > 0.05 and _sw > 0.62:   # no meio do golpe ele não muda de lado
 		_yaw = atan2(dir.x, dir.y)
 
 func _process(d: float) -> void:
@@ -173,8 +227,17 @@ func _process(d: float) -> void:
 	_dash = maxf(0.0, _dash - d * 4.0)
 	_act = maxf(0.0, _act - d * 4.5)
 	_mat.set_shader_parameter("flash", _flash)
-	var run := clampf(speed / 7.0, 0.0, 1.3)
-	_t += d * (3.0 + run * 11.0)
+	_run = lerpf(_run, clampf(speed / 7.0, 0.0, 1.35), 1.0 - exp(-12.0 * d))
+	var run := _run
+	# As pernas andam para onde ele vai, mesmo olhando para o mouse: de costas, o passo inverte
+	var way := Vector2(0, 1)
+	if speed > 0.4:
+		var c := cos(rotation.y)
+		var n := sin(rotation.y)
+		way = Vector2(vel.x * c - vel.y * n, vel.x * n + vel.y * c) / speed
+	_way = _way.lerp(way, 1.0 - exp(-12.0 * d))
+	var ahead := -1.0 if _way.y < -0.25 else 1.0
+	_t += d * (2.6 + speed * 1.75) * ahead   # um passo cobre sempre o mesmo chão
 	rotation.y = lerp_angle(rotation.y, _yaw, 1.0 - exp(-16.0 * d))
 	_hip.rotation = Vector3.ZERO
 	_hip.position = Vector3.ZERO
@@ -187,22 +250,25 @@ func _process(d: float) -> void:
 			_arms[k].rotation = Vector3(0, 0, (0.9 if k == 1 else -0.9))
 		return
 	var sw := sin(_t)
-	var bob := absf(sin(_t)) * 0.10 * run
+	var bob := (0.5 - 0.5 * cos(_t * 2.0)) * 0.045 * run   # sobe um dedo a cada passo, sem pular
 	if dance:
 		bob = absf(sin(_t * 1.6)) * 0.16
 		sw = sin(_t * 1.6)
 	_hip.position.y = bob
-	_hip.rotation.x = 0.20 * run + (1.0 - _dash) * 0.0 + sin(_dash * PI) * 0.6
+	_hip.rotation.x = 0.17 * run * _way.y + sin(_dash * PI) * 0.6
 	_hip.rotation.y = _spin * TAU * 1.0
-	_hip.rotation.z = sw * (0.10 if dance else 0.04 * run)
+	_hip.rotation.z = sw * 0.10 if dance else -0.15 * run * _way.x + sw * 0.03 * run
+	if not dance:
+		_hip.rotation.y += sw * 0.10 * run   # o quadril gira com a passada
 	var breathe := sin(_t * 0.8) * 0.02 * (1.0 - minf(run, 1.0))
 	_body.scale = Vector3(1.0 - breathe, 1.0 + breathe, 1.0 - breathe)
-	_head.rotation = Vector3(-0.14 * run + cos(_t) * 0.05, 0, -sw * 0.06)
+	_head.rotation = Vector3(-0.13 * run * _way.y + cos(_t * 2.0) * 0.025, -sw * 0.09 * run, 0.10 * run * _way.x)
 	for k in 2:
 		var s := 1.0 if k == 0 else -1.0
-		_legs[k].rotation.x = sw * s * 0.95 * minf(run, 1.0)
-		_legs[k].position.y = 0.34 + maxf(0.0, cos(_t) * s) * 0.10 * run
-		_arms[k].rotation = Vector3(-sw * s * 0.95 * minf(run, 1.0), 0, (-0.25 if k == 0 else 0.25))
+		var stride := sw * s * 0.92 * minf(run, 1.0)
+		_legs[k].rotation = Vector3(-stride * absf(_way.y), 0, stride * _way.x * 0.6 * ahead)
+		_legs[k].position.y = 0.34 + maxf(0.0, cos(_t) * s * ahead) * 0.085 * minf(run, 1.0)   # o pé só descola ao avançar
+		_arms[k].rotation = Vector3(stride * 0.75, 0, (-0.25 if k == 0 else 0.25))
 		if dance:
 			_arms[k].rotation = Vector3(-2.3 + sw * s * 0.5, 0, (-0.3 if k == 0 else 0.3))
 	if not dance:
@@ -211,17 +277,21 @@ func _process(d: float) -> void:
 			_arms[0].rotation = Vector3(-2.5 + sin(_t * 9.0) * 0.06, 0, -0.35)
 			_arms[1].rotation = Vector3(-2.5 + cos(_t * 9.0) * 0.06, 0, 0.35)
 		elif _act > 0.0:
-			if cls == "paladino":   # corte de um lado ao outro
-				_arms[1].rotation = Vector3(-1.45, lerpf(-1.5, 1.3, 1.0 - _act), 0.2)
-				_hip.rotation.y = lerpf(0.6, -0.6, 1.0 - _act) * k
-			elif cls == "bardo":
+			if cls == "bardo":
 				_arms[1].rotation = Vector3(-1.5, 0, 0.0)
 				_arms[0].rotation = Vector3(-1.5, 0.5 * k, 0.3)
 			else:
 				_arms[1].rotation = Vector3(-1.9 * k - 0.3, 0, 0.1)
+		if cls == "paladino":
+			_sword(d, run)
+	# A cauda arrasta atrás da curva: cada gomo segue o da frente com atraso
+	_sway += d * 3.0
+	var turn := clampf(angle_difference(_last_yaw, rotation.y) / maxf(d, 0.001) * 0.10, -0.55, 0.55)
+	_last_yaw = rotation.y
+	_drag = lerpf(_drag, turn, 1.0 - exp(-7.0 * d))
 	for k in _tail.size():
-		var wag := sin(_t * 0.75 - k * 0.65) * (0.16 + 0.05 * run)
-		_tail[k].rotation = Vector3((0.52 if k == 0 else 0.13) - run * 0.05, wag + _spin * 0.12, 0)
+		var wag := sin(_sway - k * 0.6) * 0.11 + sin(_t - k * 0.7) * 0.07 * run
+		_tail[k].rotation = Vector3((0.52 if k == 0 else 0.13) - run * 0.07, wag - _drag * (0.3 + k * 0.12), 0)
 
 # ── Classe: gesto de ataque, bolha de escudo e aura ─────────────────────────
 
@@ -263,3 +333,119 @@ func status(shield: float, r: float, hot: bool, is_casting: bool) -> void:
 		_aura.scale = _aura.scale.lerp(Vector3(r, 1, r), 0.2)
 		_aura.rotation.y = -rotation.y   # o desenho não gira junto com ele
 		_aura_mat.set_shader_parameter("t", 1.0 if hot else 0.35)
+
+# ── Paladino: postura e espada ──────────────────────────────────────────────
+
+## Defesa: escudo no braço. Ataque: escudo nas costas, espada maior e dourada.
+func stance(m: int) -> void:
+	if m == mode or _shield == null:
+		return
+	mode = m
+	_shield.reparent(_body if m == 1 else _arms[0], false)
+	_shield.position = Vector3(0, 0.62, -0.47) if m == 1 else Vector3(-0.10, -0.22, 0.20)
+	_shield.rotation_degrees = Vector3(-14, 180, 0) if m == 1 else Vector3(0, -28, 0)
+	_weapon.scale = Vector3.ONE * (1.32 if m == 1 else 1.0)
+	if _armed == "":
+		(_weapon as MeshInstance3D).material_override.set_shader_parameter("tint", Color(1.0, 0.90, 0.62) if m == 1 else Color.WHITE)
+
+func swing(kind: String, dir: Vector2, time: float) -> void:
+	if downed or cls != "paladino":
+		return
+	_pose_from = _pose.duplicate()
+	_pose_from[2] = wrapf(_pose_from[2], -PI, PI)
+	_w_from = _pose_w
+	_sw = 1.0
+	face(dir)
+	rotation.y = lerp_angle(rotation.y, _yaw, 0.6)
+	_sw = 0.0
+	_sw_len = maxf(time, 0.12)
+	_sw_name = kind
+
+## Pose do golpe no instante t (0..1): prepara, corta rápido, segura um instante e volta.
+func _pose_at(t: float) -> void:
+	var a: Array = SWINGS[_sw_name][0]
+	var b: Array = SWINGS[_sw_name][1]
+	var rest := roundf(float(b[2]) / TAU) * TAU
+	var ready := smoothstep(0.0, 0.22, t)
+	var cut := smoothstep(0.22, 0.52, t)
+	var back := smoothstep(0.66, 1.0, t)
+	for k in 5:
+		var v := lerpf(lerpf(_pose_from[k] if _w_from > 0.05 else float(a[k]) * 0.4, a[k], ready), b[k], cut)
+		if k == 2:
+			v = lerpf(v, rest, back)
+		elif k > 2:
+			v *= 1.0 - back
+		_pose[k] = v
+	_pose_w = maxf(_w_from * (1.0 - ready), ready) * (1.0 - back)
+
+func _sword(d: float, run: float) -> void:
+	# Em guarda: no ataque a lâmina fica apontada para a frente, pronta
+	var idle := _arms[1].quaternion
+	var tilt := deg_to_rad(62.0)
+	if mode == 1:
+		idle = Quaternion.from_euler(Vector3(-0.55 + _arms[1].rotation.x * 0.35, 0.25, 0.25))
+		_arms[1].quaternion = idle
+		tilt = deg_to_rad(96.0)
+	_weapon.rotation.x = tilt
+	if _sw < 1.0:
+		var was := _sw
+		_sw = minf(1.0, _sw + d / _sw_len)
+		var hip := _hip.rotation
+		var cuts := _sw_name.begins_with("corte")
+		var steps := 5 if cuts and _sw > 0.22 and was < 0.60 else 1
+		for k in steps:   # vários passos por quadro: o rastro sai curvo, não quebrado
+			var t := lerpf(was, _sw, float(k + 1) / steps)
+			_pose_at(t)
+			var w := _pose_w
+			_hip.rotation = Vector3(hip.x + _pose[3], hip.y * (1.0 - w) + _pose[2], hip.z)
+			_hip.position.z = _pose[4]
+			var arm := Quaternion.from_euler(Vector3(-PI / 2.0 - _pose[1], _pose[0], 0))
+			_arms[1].quaternion = idle.slerp(arm, w)
+			_weapon.rotation.x = lerpf(tilt, deg_to_rad(172.0), w)
+			if cuts and t > 0.24 and t < 0.60:
+				var x := _weapon.global_transform
+				_trail.append({"a": x * Vector3(0, 0.55, 0), "b": x * Vector3(0, 1.32, 0), "t": 0.0})
+		if _sw >= 1.0:
+			_pose_w = 0.0
+		var push := _pose_w * (1.0 - minf(run, 1.0))
+		_legs[0].rotation.x -= 0.50 * push   # parado, abre a base; andando, as pernas seguem o passo
+		_legs[1].rotation.x += 0.45 * push
+		_hip.position.y -= 0.05 * push
+		_head.rotation.y -= clampf(wrapf(_hip.rotation.y, -PI, PI), -0.7, 0.7) * (0.8 if _sw_name != "corte2" else 0.0)
+		_arms[0].rotation = _arms[0].rotation.lerp(Vector3(-0.9, 0.0, -0.9), _pose_w)
+	_draw_trail(d)
+
+func _trail_setup() -> void:
+	_trail_mi = MeshInstance3D.new()
+	_trail_mi.mesh = ImmediateMesh.new()
+	_trail_mi.top_level = true
+	_trail_mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.cull_mode = BaseMaterial3D.CULL_DISABLED
+	m.vertex_color_use_as_albedo = true
+	_trail_mi.material_override = m
+	add_child(_trail_mi)
+
+func _draw_trail(d: float) -> void:
+	var im: ImmediateMesh = _trail_mi.mesh
+	im.clear_surfaces()
+	while not _trail.is_empty() and float(_trail[0]["t"]) > 0.15:
+		_trail.pop_front()
+	for q in _trail:
+		q["t"] += d
+	if _trail.size() < 2:
+		return
+	_trail_mi.global_transform = Transform3D.IDENTITY
+	var c := Color("ffd05a") if mode == 1 else Color("bcd8ff")
+	im.surface_begin(Mesh.PRIMITIVE_TRIANGLE_STRIP)
+	for k in _trail.size():
+		var f := clampf(1.0 - float(_trail[k]["t"]) / 0.17, 0.0, 1.0) * minf(1.0, k * 0.25)
+		var tip: Vector3 = _trail[k]["b"]
+		var low: Vector3 = _trail[k]["a"]
+		im.surface_set_color(Color(c, 0.0))
+		im.surface_add_vertex(low.lerp(tip, 0.55 * (1.0 - f)))
+		im.surface_set_color(Color(c, 0.80 * f * f))
+		im.surface_add_vertex(tip)
+	im.surface_end()

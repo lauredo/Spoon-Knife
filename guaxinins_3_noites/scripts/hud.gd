@@ -7,7 +7,7 @@ var _phase: Label
 var _time: ProgressBar
 var _time_fill: StyleBoxFlat
 var _coins: Label
-var _slots: Array[SkillSlot] = []
+var _slots: Array = []   # Q, R, F e, no Paladino, a postura
 var _gauge: ProgressBar
 var _gauge_l: Label
 var _castbar: ProgressBar
@@ -26,7 +26,12 @@ var _banner: Label
 var _banner_sub: Label
 var _toasts: VBoxContainer
 var _boss: Control
+var _boss_l: Label
+var _boss_n: Label
+var _offer_t: Label
 var _boss_bar: ProgressBar
+var _boss_ticks: Array = []
+var _champ := -1          # mini chefe mostrado na barra
 var _hurt: ColorRect
 var _offer: Control
 var _cards: HBoxContainer
@@ -36,6 +41,16 @@ var _end: Control
 var _menu: Control
 var _hint: Label
 var _hurt_k := 0.0
+var _fog_l: Label
+var _fog_k := 0.0
+var _gate_p: Control      # tela de escolher a entrada
+var _gate_map: Chart
+var _gate_who: Label
+var _big: Control         # mapa inteiro (M)
+var _point: Pointer
+var touch: Touch = null   # só no celular
+var _slow := 0.0
+var _eased := false
 
 func _ready() -> void:
 	layer = 5
@@ -49,7 +64,7 @@ func _ready() -> void:
 	_hurt.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_hurt.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	var sh := Shader.new()
-	sh.code = "shader_type canvas_item; uniform float k = 0.0; void fragment(){ vec2 p = UV * 2.0 - 1.0; float v = smoothstep(0.55, 1.35, length(p)); COLOR = vec4(0.85, 0.08, 0.10, v * k); }"
+	sh.code = "shader_type canvas_item; uniform float k = 0.0; uniform float fog = 0.0; void fragment(){ vec2 p = UV * 2.0 - 1.0; float v = smoothstep(0.55, 1.35, length(p)); COLOR = vec4(mix(vec3(0.85, 0.08, 0.10), vec3(0.36, 0.12, 0.62), fog), v * max(k, fog * 0.85)); }"
 	var sm := ShaderMaterial.new()
 	sm.shader = sh
 	_hurt.material = sm
@@ -66,8 +81,16 @@ func _ready() -> void:
 	_time.custom_minimum_size = Vector2(300, 14)
 	_time_fill = _time.get_theme_stylebox("fill")
 	top.add_child(_time)
+	_fog_l = Ui.label("", 18, Color("d9b8ff"), 8)
+	_fog_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	top.add_child(_fog_l)
+	_point = Pointer.new()
+	_point.game = game
+	_point.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_point.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(_point)
 	# Direita: minimapa, moedas e acampamentos
-	_map = MiniMap.new()
+	_map = Chart.new()
 	_map.game = game
 	_place(_map, Control.PRESET_TOP_RIGHT, Vector2(-196, 18), Vector2(178, 178))
 	_coins = Ui.label("", 26, Ui.SUN, 9)
@@ -76,6 +99,7 @@ func _ready() -> void:
 	_camps = Ui.label("", 16, Ui.PAPER, 7)
 	_place(_camps, Control.PRESET_TOP_RIGHT, Vector2(-320, 234), Vector2(302, 24))
 	_camps.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
+	_camps.grow_horizontal = Control.GROW_DIRECTION_BEGIN
 	_items = HFlowContainer.new()
 	_items.alignment = FlowContainer.ALIGNMENT_BEGIN
 	_place(_items, Control.PRESET_BOTTOM_LEFT, Vector2(18, -78), Vector2(400, 0))
@@ -90,20 +114,31 @@ func _ready() -> void:
 	_ups = HBoxContainer.new()
 	_ups.add_theme_constant_override("separation", 6)
 	_place(_ups, Control.PRESET_BOTTOM_LEFT, Vector2(18, -66), Vector2(700, 50))
-	_hint = Ui.label("WASD andar   ·   Espaço esquivar   ·   Q R F skills   ·   E usar   ·   o ataque sai sozinho", 15, Color(1, 1, 1, 0.8), 6)
-	_place(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-380, -166), Vector2(760, 24))
+	_hint = Ui.label("WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   M mapa%s" % ("   ·   C trocar postura" if game.states[game.me].cls == "paladino" else ""), 15, Color(1, 1, 1, 0.8), 6)
+	_place(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-500, -166), Vector2(1000, 24))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	_skill_bar()
 	_boss = VBoxContainer.new()
-	_place(_boss, Control.PRESET_CENTER_TOP, Vector2(-280, 92), Vector2(560, 50))
-	var bl := Ui.label(Data.ENEMIES[Data.BOSS]["name"], 20, Color("ffb3a6"), 8)
-	bl.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
-	_boss.add_child(bl)
+	_place(_boss, Control.PRESET_CENTER_TOP, Vector2(-280, 106), Vector2(560, 50))
+	_boss_l = Ui.label("", 20, Color("ffb3a6"), 8)
+	_boss_l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss.add_child(_boss_l)
 	_boss_bar = _bar(Color("ff4d3d"), 9)
 	_boss_bar.custom_minimum_size = Vector2(560, 20)
 	_boss.add_child(_boss_bar)
+	for f: float in [0.33, 0.66]:   # nas marcas ele muda de fase
+		var tick := ColorRect.new()
+		tick.color = Color(0.08, 0.06, 0.14, 0.9)
+		tick.position = Vector2(560 * f - 2, 0)
+		tick.size = Vector2(4, 20)
+		tick.mouse_filter = Control.MOUSE_FILTER_IGNORE
+		_boss_bar.add_child(tick)
+	_boss_n = Ui.label("", 17, Ui.PAPER, 8)   # o truque do chefe, ou a brecha aberta
+	_boss_n.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	_boss.add_child(_boss_n)
 	_boss.visible = false
+	_boss_ticks = _boss_bar.get_children()
 
 	_banner = Ui.label("", 60, Ui.PAPER, 18)
 	_place(_banner, Control.PRESET_CENTER, Vector2(-500, -250), Vector2(1000, 80))
@@ -117,12 +152,43 @@ func _ready() -> void:
 	_toasts.alignment = BoxContainer.ALIGNMENT_END
 	_place(_toasts, Control.PRESET_CENTER_BOTTOM, Vector2(-350, -335), Vector2(700, 150))
 
+	if Ui.touch:
+		_touch_layout()
 	_build_offer()
 	refresh_ups()
+
+## No celular os cantos de baixo são dos polegares: cartas e itens vão para o meio.
+func _touch_layout() -> void:
+	touch = Touch.new()
+	touch.game = game
+	touch.hud = self
+	for sl: Control in _slots:
+		sl.get_parent().remove_child(sl)
+		touch.add_child(sl)
+	_root.add_child(touch)
+	_hint.text = "Ataque e skills: toque para mirar sozinho, arraste para mirar você"
+	_put(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -178), Vector2(660, 24))
+	_put(_ups, Control.PRESET_CENTER_BOTTOM, Vector2(-250, -56), Vector2(500, 50))
+	_ups.alignment = BoxContainer.ALIGNMENT_CENTER
+	_ups.scale = Vector2.ONE * 0.8
+	_ups.pivot_offset = Vector2(250, 50)
+	_put(_gauge, Control.PRESET_CENTER_BOTTOM, Vector2(-130, -84), Vector2(260, 20))
+	_put(_gauge_l, Control.PRESET_CENTER_BOTTOM, Vector2(-130, -86), Vector2(260, 22))
+	_put(_buffs, Control.PRESET_CENTER_BOTTOM, Vector2(-300, -114), Vector2(600, 24))
+	_put(_toasts, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -330), Vector2(660, 150))
+	_items.visible = false   # ficam no menu de pausa
+
+func _put(c: Control, preset: Control.LayoutPreset, off: Vector2, sz: Vector2) -> void:
+	_root.remove_child(c)
+	_place(c, preset, off, sz)
 
 func _place(c: Control, preset: Control.LayoutPreset, off: Vector2, sz: Vector2) -> void:
 	_root.add_child(c)
 	c.set_anchors_preset(preset)
+	if preset in [Control.PRESET_TOP_LEFT, Control.PRESET_BOTTOM_LEFT]:
+		off.x += Ui.inset()
+	elif preset == Control.PRESET_TOP_RIGHT:
+		off.x -= Ui.inset()
 	c.offset_left = off.x
 	c.offset_top = off.y
 	c.offset_right = off.x + sz.x
@@ -158,6 +224,7 @@ func _build_offer() -> void:
 	var t := Ui.label("ACAMPAMENTO LIMPO!", 46, Ui.SUN, 14)
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
+	_offer_t = t
 	_cards = HBoxContainer.new()
 	_cards.alignment = BoxContainer.ALIGNMENT_CENTER
 	_cards.add_theme_constant_override("separation", 22)
@@ -169,11 +236,21 @@ func _build_offer() -> void:
 func offering() -> bool:
 	return _offer.visible and not _ids.is_empty()
 
-func show_offer(ids: Array, ups: Dictionary) -> void:
+func show_boss(kind: int) -> void:
+	_boss_l.text = Data.ENEMIES[kind]["name"]
+	_boss_bar.value = 1.0
+
+func boss_note(t: String, open: bool) -> void:
+	_boss_n.text = t
+	_boss_n.add_theme_color_override("font_color", Color("9dff8a") if open else Ui.PAPER)
+	_boss_n.add_theme_font_size_override("font_size", 23 if open else 17)
+
+func show_offer(ids: Array, ups: Dictionary, why: String) -> void:
 	_ids = ids
+	_offer_t.text = why
 	for c in _cards.get_children():
 		c.queue_free()
-	_wait.text = "Clique ou aperte 1, 2, 3"
+	_wait.text = Ui.say("Clique ou aperte 1, 2, 3")
 	for i in ids.size():
 		_cards.add_child(_card(i, ids[i], int(ups.get(ids[i], 0))))
 	_offer.visible = true
@@ -183,6 +260,154 @@ func show_offer(ids: Array, ups: Dictionary) -> void:
 func hide_offer() -> void:
 	_ids = []
 	_offer.visible = false
+	if _gate_p != null:
+		_gate_p.queue_free()
+		_gate_p = null
+
+# ── Por onde entrar, e o mapa inteiro ───────────────────────────────────────
+
+const LEGEND := [["Chefe de hoje", "ff4d3d"], ["Mini chefe: item raro e troféu", "ff9a3d"], ["Arsenal: arma nova", "d9a8ff"], ["Acampamento: 1 carta (maior = mais forte)", "ff7a5c"], ["Desafio", "b06bff"], ["Loja", "ff7a6b"], ["Baú", "ffd257"]]
+
+func _legend(v: Container) -> void:
+	for q: Array in LEGEND:
+		var h := HBoxContainer.new()
+		h.add_theme_constant_override("separation", 9)
+		var dot := Panel.new()
+		dot.custom_minimum_size = Vector2(14, 14)
+		dot.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+		dot.add_theme_stylebox_override("panel", Ui.box(Color(q[1]), 7, 2, Ui.INK, 0))
+		h.add_child(dot)
+		h.add_child(Ui.label(q[0], 15, Color(1, 1, 1, 0.9)))
+		v.add_child(h)
+
+func show_gates() -> void:
+	if _big != null:
+		toggle_map()
+	if _gate_p != null:
+		_gate_p.queue_free()
+	_gate_p = Control.new()
+	_gate_p.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_root.add_child(_gate_p)
+	var dim := ColorRect.new()
+	dim.color = Color(0.09, 0.06, 0.16, 0.93)
+	dim.set_anchors_preset(Control.PRESET_FULL_RECT)
+	_gate_p.add_child(dim)
+	var h := HBoxContainer.new()
+	h.set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_theme_constant_override("separation", 34)
+	_gate_p.add_child(h)
+	_gate_map = Chart.new()
+	_gate_map.game = game
+	_gate_map.full = true
+	_gate_map.custom_minimum_size = Vector2(640, 640)
+	_gate_map.size = Vector2(640, 640)
+	_gate_map.size_flags_vertical = Control.SIZE_SHRINK_CENTER
+	h.add_child(_gate_map)
+	var list := game.gates()
+	for k in list.size():
+		var z := 60.0 if Ui.touch else 40.0
+		var b := Ui.button(str(k + 1), Ui.SUN, _go.bind(k), z)
+		b.add_theme_font_size_override("font_size", 26 if Ui.touch else 20)
+		b.custom_minimum_size = Vector2(z, z)
+		b.size = Vector2(z, z)
+		b.position = Vector2(320, 320) + (list[k]["p"] as Vector2) * 320.0 / (Data.MAP_H + 3.0) - Vector2(z, z) * 0.5
+		_gate_map.add_child(b)
+	var v := VBoxContainer.new()
+	v.custom_minimum_size = Vector2(430, 0)
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 9)
+	h.add_child(v)
+	v.add_child(Ui.label("DIA %d DE %d" % [game.day, Data.DAYS], 40, Ui.SUN, 10))
+	v.add_child(Ui.label("Por onde você entra?", 25, Ui.PAPER, 6))
+	for row: Array in [["Chefe de hoje: %s" % Data.nice(game.tonight()), 20, Color("ff9d8f")],
+			["A névoa fecha em volta dele durante o dia. Fora do círculo, ela tira a sua vida.", 16, Color(1, 1, 1, 0.88)],
+			["Escolha um lado, fique forte no caminho e chegue lá antes da noite.", 16, Color(1, 1, 1, 0.88)]]:
+		var l := Ui.label(row[0], row[1], row[2])
+		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		v.add_child(l)
+	v.add_child(HSeparator.new())
+	_legend(v)
+	v.add_child(HSeparator.new())
+	_gate_who = Ui.label("Clique num número ou aperte 1 a 8", 18, Ui.PAPER, 6)
+	v.add_child(_gate_who)
+
+func _go(k: int) -> void:
+	if _gate_p == null:
+		return
+	Sfx.play("click", -4.0)
+	game.enter(k)
+
+func gate_seen() -> void:
+	if _gate_p == null:
+		return
+	var out := PackedStringArray()
+	for s: PState in game.states.values():
+		out.append("%s: %s" % [s.name, World.SIDE_NAMES[s.gate] if s.gate >= 0 else "escolhendo..."])
+	_gate_who.text = "\n".join(out)
+
+func toggle_map() -> void:
+	if _big != null:
+		_big.queue_free()
+		_big = null
+		return
+	if _offer.visible or _gate_p != null or _end != null:
+		return
+	_big = PanelContainer.new()
+	_big.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.07, 0.18, 0.90), 18, 3, Ui.SUN, 14))
+	_big.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_place(_big, Control.PRESET_CENTER, Vector2(-455, -300), Vector2(910, 600))
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 18)
+	h.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_big.add_child(h)
+	var c := Chart.new()
+	c.game = game
+	c.full = true
+	c.custom_minimum_size = Vector2(572, 572)
+	h.add_child(c)
+	var v := VBoxContainer.new()
+	v.alignment = BoxContainer.ALIGNMENT_CENTER
+	v.add_theme_constant_override("separation", 10)
+	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	h.add_child(v)
+	v.add_child(Ui.label(Data.MAPS[game.map]["nome"], 21, Ui.SUN))
+	_legend(v)
+	v.add_child(Ui.label("Tracejado: próximo círculo\nRoxo: névoa\n\nM fecha. O jogo não para!", 15, Color(1, 1, 1, 0.8)))
+
+## Seta que aponta o lugar do chefe, com a distância.
+class Pointer extends Control:
+	var game: Game
+	func _process(_d: float) -> void:
+		queue_redraw()
+	func _draw() -> void:
+		if game == null or not game.running or game.gating or game.over or not game.states.has(game.me) or game.dawn_t > 0.0:
+			return
+		var to := game.zone_c
+		if game.boss_frac >= 0.0:
+			var b := game._boss_ent()
+			if b != null:
+				to = b.pos
+		var v: Vector2 = to - game.states[game.me].pos
+		if v.length() < 15.0:
+			return
+		var dir := Vector2(v.x, v.y * 0.84).normalized()
+		var fogged := game.in_fog(game.states[game.me].pos)
+		var p := size * 0.5 + dir * Vector2(size.x * 0.27, size.y * 0.22)
+		var col := Color("ff5a4a") if not fogged else Color("e0a8ff").lerp(Color.WHITE, 0.5 + 0.5 * sin(Time.get_ticks_msec() * 0.012))
+		var side := dir.orthogonal()
+		for k: Array in [[3.0, Ui.INK], [0.0, col]]:
+			var g: float = k[0]
+			draw_circle(p, 13.0 + g, k[1])
+			draw_colored_polygon(PackedVector2Array([p + dir * (30.0 + g * 1.6), p + dir * 9.0 + side * (12.0 + g), p + dir * 9.0 - side * (12.0 + g)]), k[1])
+		for s: float in [-1.0, 1.0]:
+			draw_circle(p + Vector2(s * 4.6, 0), 2.8, Ui.INK)
+		var t := "%d m" % roundi(v.length())
+		var f := Ui.font()
+		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17).x
+		var o := p + Vector2(-w * 0.5, 36.0 if dir.y < 0.5 else -24.0)
+		draw_string_outline(f, o, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, 7, Ui.INK)
+		draw_string(f, o, t, HORIZONTAL_ALIGNMENT_LEFT, -1, 17, Color.WHITE)
 
 func choose(i: int) -> void:
 	if i < 0 or _ids.is_empty():
@@ -201,7 +426,7 @@ func _card(i: int, id: String, lv: int) -> Button:
 	var u := Data.up_info(id, cls)
 	var col: Color = Data.KIND_COL[u["kind"]]
 	var b := Button.new()
-	b.custom_minimum_size = Vector2(270, 330)
+	b.custom_minimum_size = Vector2(290, 385)
 	for st: String in ["normal", "hover", "pressed", "focus", "disabled"]:
 		var s := Ui.box(Color("fff3dc") if st != "hover" else Color.WHITE, 22, 5, col if st != "hover" else col.lightened(0.25), 18)
 		s.border_width_bottom = 11
@@ -231,19 +456,31 @@ func _card(i: int, id: String, lv: int) -> Button:
 	ds.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	ds.size_flags_vertical = Control.SIZE_EXPAND_FILL
 	v.add_child(ds)
-	var ft := Ui.label("%d" % (i + 1) + ("   ·   nível %d" % (lv + 1) if int(u["max"]) < 99 else ""), 15, col.darkened(0.38))
+	var foot := "   ·   nível %d" % (lv + 1) if int(u["max"]) < 99 else ""
+	if id[0] == "w" and id.length() == 2:
+		foot = "   ·   troca a atual" if game.states[game.me].lv("w") > 0 else "   ·   muda seus golpes"
+	var ft := Ui.label("%d%s" % [i + 1, foot], 15, col.darkened(0.38))
 	ft.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(ft)
 	return b
 
 func _unhandled_input(e: InputEvent) -> void:
+	if e.is_action_pressed("map"):
+		toggle_map()
 	if e.is_action_pressed("ui_cancel") and _end == null:
-		_toggle_menu()
+		if _big != null:
+			toggle_map()
+		elif game.aiming >= 0:
+			game.aiming = -1
+		else:
+			_toggle_menu()
 	var k := e as InputEventKey
 	if k != null and k.pressed and not k.echo and offering():
 		var n := k.keycode - KEY_1
 		if n >= 0 and n < _ids.size():
 			choose(n)
+	elif k != null and k.pressed and not k.echo and _gate_p != null and k.keycode >= KEY_1 and k.keycode <= KEY_8:
+		_go(k.keycode - KEY_1)
 
 # ── Painéis ─────────────────────────────────────────────────────────────────
 
@@ -254,15 +491,21 @@ func refresh_ups() -> void:
 		c.queue_free()
 	var s: PState = game.states[game.me]
 	for id: String in s.ups:
-		if id in ["q", "r", "f"]:
+		if id in ["q", "r", "f", "w"]:
 			continue   # aparecem na barra de skills
-		var ic := Ui.Icon.new(icon_id(id, s.cls), 46)
+		var ic := Ui.Icon.new(icon_id("w%d" % s.lv("w") if id == "arma" and s.lv("w") > 0 else id, s.cls), 46)
 		var l := Ui.label(str(s.lv(id)), 16, Color.WHITE, 7)
 		l.position = Vector2(31, 24)
 		ic.add_child(l)
 		_ups.add_child(ic)
 	for c in _items.get_children():
 		c.queue_free()
+	if s.lv("w") > 0:
+		var w := s.weapon()
+		var p := PanelContainer.new()
+		p.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.08, 0.16, 0.85), 8, 3, w["cor"], 6))
+		p.add_child(Ui.label(w["nome"], 16, (w["cor"] as Color).lightened(0.35)))
+		_items.add_child(p)
 	for id: String in s.items:
 		var it: Dictionary = Data.ITEMS[id]
 		var p := PanelContainer.new()
@@ -306,12 +549,12 @@ func _process(d: float) -> void:
 		r["b"].modulate = Color(0.6, 1.0, 0.7) if s.downed else Color.WHITE
 		r["hp"].text = "%d / %d" % [ceili(s.hp), int(s.max_hp)]
 		r["nm"].text = "%s  ·  %s%s" % [s.name, s.info()["nome"], "  (caído!)" if s.downed else (_buff_text(s) if s.id != game.me else "")]
-	var ln := Data.NIGHT_LEN if game.night else Data.DAY_LEN
 	_phase.text = "%s %d / %d" % ["Noite" if game.night else "Dia", game.day, Data.DAYS]
-	_time.value = clampf(game.clock / ln, 0.0, 1.0)
-	_time_fill.bg_color = Color("8fa0ff") if game.night else Ui.SUN
-	if game.night and game.day == Data.DAYS:
-		_time_fill.bg_color = Color("ff6a5c")
+	_time.value = clampf(game.clock / (Data.BOSS_AT if game.night else Data.DAY_LEN), 0.0, 1.0)
+	_time_fill.bg_color = Color("ff6a5c") if game.night else Ui.SUN
+	_time.visible = not game.night or game.boss_kind == 0   # à noite, a barra conta até o chefe
+	if game.night and game.boss_kind == 0:
+		_phase.text = "Noite %d  ·  chefe em %d s" % [game.day, maxi(0, ceili(Data.BOSS_AT - game.clock))]
 	var mine: PState = game.states[game.me]
 	_coins.text = "%d moedas" % mine.coins
 	if mine.coins > _coin_seen:
@@ -319,31 +562,79 @@ func _process(d: float) -> void:
 	_coin_seen = mine.coins
 	_coins.pivot_offset = Vector2(_coins.size.x, 17)
 	_coins.scale = _coins.scale.lerp(Vector2.ONE, 1.0 - exp(-9.0 * d))
+	var note := game.fog_note()
+	_fog_l.text = note[0]
+	_fog_l.modulate = Color("ff8fd8") if note[1] else Color.WHITE
 	var left := 0
-	for q in game.world.pois:
+	var minis := 0
+	for q in game.places:
 		left += int(q["t"] == "camp" and q["on"])
-	_camps.text = "%d acampamentos de pé" % left
-	_prompt.text = _prompt_text(mine)
+		minis += int(q["t"] == "lair" and q["on"])
+	_camps.text = "%d mini chefe%s  ·  %d %s" % [minis, "" if minis == 1 else "s", left, Data.MAPS[game.map]["camps"]]
+	var smoky: bool = game.running and not game.gating and not mine.downed and game.dawn_t <= 0.0 and game.in_fog(mine.pos)
+	if smoky and _fog_k == 0.0:
+		toast("Você está na névoa! Corra para o círculo.", Color("e6c2ff"))
+		Sfx.play("deny", -4.0, 0.7)
+	_fog_k = move_toward(_fog_k, 1.0 if smoky else 0.0, d * 3.0)
+	(_hurt.material as ShaderMaterial).set_shader_parameter("fog", _fog_k)
+	_prompt.text = Ui.say(_prompt_text(mine))
+	if touch != null and game.running and not game.paused:
+		_ease(d)
+	if game.aiming >= 0:
+		_prompt.text = ("%s: solte para lançar  ·  volte ao centro para cancelar" if Ui.touch else "%s: clique para lançar  ·  botão direito cancela") % mine.skills()[game.aiming]["nome"]
 	_skill_update(mine, d)
-	_boss.visible = game.boss_frac >= 0.0
-	_boss_bar.value = lerpf(_boss_bar.value, maxf(game.boss_frac, 0.0), 1.0 - exp(-10.0 * d))
+	var frac := game.boss_frac
+	if frac < 0.0:
+		frac = _near_champ(mine)
+	_boss.visible = frac >= 0.0
+	for t: Control in _boss_ticks:
+		t.visible = game.boss_frac >= 0.0
+	_boss_bar.value = lerpf(_boss_bar.value, maxf(frac, 0.0), 1.0 - exp(-10.0 * d))
 	_hurt_k = maxf(0.0, _hurt_k - d * 2.2)
 	var low: float = game.states[game.me].hp / maxf(1.0, game.states[game.me].max_hp)
 	(_hurt.material as ShaderMaterial).set_shader_parameter("k", maxf(_hurt_k * 0.8, clampf(0.35 - low, 0.0, 0.35) * 1.3))
 	if _hint.visible and game.running and game.day == 1 and game.clock > 14.0:
 		_hint.visible = false
 
+## Celular sofrendo por uns segundos: baixa a imagem um degrau, uma vez por partida.
+func _ease(d: float) -> void:
+	_slow = _slow + d if Engine.get_frames_per_second() < 27.0 else maxf(0.0, _slow - d * 2.0)
+	if _slow > 7.0 and not _eased and Meta.look > 0:
+		_eased = true
+		Meta.look -= 1
+		Meta.save()
+		game.world.set_look(Meta.look)
+		toast("Imagem no %s para o jogo ficar mais liso. Dá para mudar na pausa." % Ui.LOOKS[Meta.look], Ui.SUN)
+
 func hurt() -> void:
 	_hurt_k = 1.0
 
-func banner(t: String, sub: String, col: Color) -> void:
+## Sem chefe em cena, a barra mostra o mini chefe acordado mais perto.
+func _near_champ(mine: PState) -> float:
+	var best := 24.0
+	var who: Ent = null
+	for id: int in game.champ_frac:
+		var e: Ent = game.by_id.get(id)
+		if e != null and e.pos.distance_to(mine.pos) < best:
+			best = e.pos.distance_to(mine.pos)
+			who = e
+	if who == null:
+		_champ = -1
+		return -1.0
+	if _champ != who.id:
+		_champ = who.id
+		show_boss(who.kind)
+		boss_note(Data.CHAMP_TIP[who.kind], false)
+	return game.champ_frac[who.id]
+
+func banner(t: String, sub: String, col: Color, hold := 2.0) -> void:
 	_banner.text = t
 	_banner_sub.text = sub
 	_banner.add_theme_color_override("font_color", col)
 	for l: Label in [_banner, _banner_sub]:
 		var tw := create_tween()
 		tw.tween_property(l, "modulate:a", 1.0, 0.25)
-		tw.tween_interval(2.0)
+		tw.tween_interval(hold)
 		tw.tween_property(l, "modulate:a", 0.0, 0.6)
 
 func toast(t: String, col: Color) -> void:
@@ -380,17 +671,34 @@ func _toggle_menu() -> void:
 		return
 	var v := _panel("Pausa" if not Net.online else "O jogo continua...", Ui.SUN)
 	_menu = v.get_parent().get_parent()
+	var where := Ui.label("%s  ·  semente %d" % [Data.MAPS[game.map]["nome"], game.seed_n], 17, Color(1, 1, 1, 0.75))
+	where.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(where)
 	v.add_child(Ui.button("Voltar ao jogo", Ui.LEAF, _toggle_menu))
 	v.add_child(Ui.volume("vol_music"))
 	v.add_child(Ui.volume("vol_sfx"))
+	if touch != null:
+		v.add_child(Ui.graphics(300, func() -> void: game.world.set_look(Meta.look)))
+		var s: PState = game.states[game.me]
+		var got := PackedStringArray()
+		for id: String in s.items:
+			got.append("%s%s" % [Data.ITEMS[id]["nome"], " ×%d" % s.items[id] if s.items[id] > 1 else ""])
+		if not got.is_empty():
+			var l := Ui.label("Itens: " + ", ".join(got), 15, Color(1, 1, 1, 0.85))
+			l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+			l.custom_minimum_size.x = 520
+			l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			v.add_child(l)
 	v.add_child(Ui.button("Sair da partida", Color("ff8f80"), func() -> void: Net.closed.emit("")))
 
-func show_end(win: bool, d: int, n: bool, caps: int) -> void:
+func show_end(win: bool, d: int, n: bool, caps: int, opened := "") -> void:
+	if _big != null:
+		toggle_map()
 	if _menu != null:
 		_toggle_menu()
-	var v := _panel("O PARQUE É DE VOCÊS!" if win else "A TURMA CAIU", Ui.SUN if win else Color("ff8f80"))
+	var v := _panel(Data.MAPS[game.map]["win"] if win else "A TURMA CAIU", Ui.SUN if win else Color("ff8f80"))
 	_end = v.get_parent().get_parent()
-	var sub := "O Alfa fugiu com o rabo entre as pernas." if win else "Vocês chegaram até %s %d." % ["a noite" if n else "o dia", d]
+	var sub := "%s não volta tão cedo. Três noites, três chefes no chão." % Data.nice(game.boss_kind) if win and game.boss_kind > 0 else "Vocês chegaram até %s %d." % ["a noite" if n else "o dia", d]
 	var l := Ui.label(sub, 21)
 	l.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(l)
@@ -406,8 +714,12 @@ func show_end(win: bool, d: int, n: bool, caps: int) -> void:
 	var c := Ui.label("+%d tampinhas para gastar na toca" % caps, 22, Ui.SUN)
 	c.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(c)
+	if opened != "":
+		var o := Ui.label("MAPA LIBERADO: %s!" % (Data.MAPS[opened]["nome"] as String).to_upper(), 26, Color("9dff8a"), 6)
+		o.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+		v.add_child(o)
 	if game.is_host:
-		v.add_child(Ui.button("Continuar", Ui.LEAF, Net.to_lobby, 380))
+		v.add_child(Ui.button("Continuar" if opened == "" else "Ir para o próximo mapa", Ui.LEAF, Net.to_lobby, 380))
 	else:
 		var w := Ui.label("Esperando o anfitrião voltar para a sala...", 17, Color(1, 1, 1, 0.7))
 		w.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -430,6 +742,7 @@ func _prompt_text(s: PState) -> String:
 		"stall":
 			var it: Dictionary = Data.ITEMS[q["item"]]
 			return "[E] %s  ·  %d moedas%s\n%s" % [it["nome"], c, lack, it["desc"]]
+		"gong": return "[E] Bater o gongo\nChama o chefe agora e fecha a névoa. Tesouro em dobro!" if not game.night else "[E] Bater o gongo\nChama o chefe agora."
 		"totem": return "[E] Aceitar desafio  %s\nDuas levas de inimigos, tesouro para a turma" % "☠".repeat(int(q["size"]) + 1)
 	return ""
 
@@ -460,69 +773,13 @@ func loot(id: String) -> void:
 	tw.tween_property(h, "modulate:a", 0.0, 0.4)
 	tw.tween_callback(h.queue_free)
 
-class MiniMap extends Control:
-	const RANGE := 52.0
-	var game: Game
-	func _process(_d: float) -> void:
-		queue_redraw()
-	func _draw() -> void:
-		if game == null or not game.states.has(game.me):
-			return
-		var c := size * 0.5
-		var r := size.x * 0.5
-		var eye: Vector2 = game.states[game.me].pos
-		var k := r / RANGE
-		draw_circle(c, r + 4, Ui.INK)
-		draw_circle(c, r, Color("4f8f4c").lerp(Color("26345c"), game.world.night_k))
-		draw_arc(c - eye * k if eye.length() * k < 4000.0 else c, 5.5 * k, 0, TAU, 20, Color("e9dcd0"), 3.0)
-		# borda do mapa: só os trechos que caem dentro do círculo
-		var last := Vector2.INF
-		for n in 97:
-			var p := (Vector2.from_angle(TAU * n / 96.0) * Data.ARENA_R - eye) * k
-			if p.length() < r and last != Vector2.INF:
-				draw_line(c + last, c + p, Color("f3e9d6"), 2.0, true)
-			last = p if p.length() < r else Vector2.INF
-		for q in game.world.pois:
-			if not q["on"]:
-				continue
-			var v: Vector2 = (q["p"] - eye) * k
-			var far := v.length() > r - 9.0
-			match q["t"]:
-				"camp":   # os de longe ficam na borda, apontando o caminho
-					if far and v.length() > r * 2.6:
-						continue
-					var p := c + v.limit_length(r - 7.0)
-					var col: Color = Data.EMBERS[q["ember"]]["col"]
-					var sz := (4.0 if far else 6.0) + int(q["size"]) * 0.8
-					draw_circle(p, sz + 2.0, Ui.INK)
-					draw_circle(p, sz, col.lightened(0.15))
-				"totem":
-					if not far:
-						draw_rect(Rect2(c + v - Vector2(5, 5), Vector2(10, 10)), Ui.INK)
-						draw_rect(Rect2(c + v - Vector2(3.5, 3.5), Vector2(7, 7)), Color("c98bff"))
-				"shop":
-					if not far:
-						draw_rect(Rect2(c + v - Vector2(6, 5), Vector2(12, 10)), Ui.INK)
-						draw_rect(Rect2(c + v - Vector2(4.5, 3.5), Vector2(9, 7)), Color("ff7a6b"))
-				"chest":
-					if not far:
-						draw_circle(c + v, 3.2, Color("ffd257"))
-		if game.boss_frac >= 0.0:
-			for e in game.foes:
-				if e.kind == Data.BOSS:
-					var p := c + ((e.pos - eye) * k).limit_length(r - 9.0)
-					draw_circle(p, 9.0, Ui.INK)
-					draw_circle(p, 7.0, Color("ff3b30"))
-		for s: PState in game.states.values():
-			var p := c + ((s.pos - eye) * k).limit_length(r - 6.0)
-			draw_circle(p, 6.0, Color.WHITE)
-			draw_circle(p, 4.4, Raccoon.COLORS[s.color] if not s.downed else Color("ff3b30"))
-
 # ── Skills ──────────────────────────────────────────────────────────────────
 
 func icon_id(id: String, cls: String) -> String:
 	if id == "arma":
 		return cls + "arma"
+	if id.length() == 2 and id[0] == "w":
+		return cls + id
 	var k := ["q", "r", "f"].find(id)
 	return cls + str(k) if k >= 0 else id
 
@@ -538,6 +795,11 @@ func _skill_bar() -> void:
 		sl.setup(s, k)
 		row.add_child(sl)
 		_slots.append(sl)
+	if info.has("skills2"):
+		var st := StanceSlot.new()
+		st.s = s
+		_place(st, Control.PRESET_CENTER_BOTTOM, Vector2(-196, -84), Vector2(62, 72))
+		_slots.append(st)
 	_gauge = _bar(info["gauge_cor"], 8)
 	_place(_gauge, Control.PRESET_CENTER_BOTTOM, Vector2(-130, -110), Vector2(260, 17))
 	_gauge.max_value = 100.0
@@ -571,8 +833,8 @@ func _skill_update(s: PState, d: float) -> void:
 	_castbar.value = c if c < _castbar.value else lerpf(_castbar.value, c, 1.0 - exp(-25.0 * d))
 	(_castbar.get_theme_stylebox("fill") as StyleBoxFlat).bg_color = Color("b48cff") if s.in_ley else Color("ff9a45")
 	_buffs.text = _buff_text(s)
-	for k in 3:
-		_slots[k].queue_redraw()
+	for sl in _slots:
+		sl.queue_redraw()
 
 func deny(k: int) -> void:
 	_slots[k].shake = 1.0
@@ -595,13 +857,17 @@ class SkillSlot extends Control:
 		shake = maxf(0.0, shake - d * 4.0)
 		icon.position.x = sin(shake * 30.0) * 5.0 * shake
 	func _draw() -> void:
-		var sk: Dictionary = s.info()["skills"][k]
+		var sk: Dictionary = s.skills()[k]
 		var c := size * 0.5
-		var cd: float = s.scd[k]
-		var ready := cd <= 0.0 and s.gauge >= float(sk["cost"]) and not s.downed
+		var cd: float = s.scd[s.slot(k)]
+		var ready := s.can(k)
+		var id := s.cls + str(s.slot(k))
+		if icon.id != id:   # trocou de postura
+			icon.id = id
+			icon.queue_redraw()
 		icon.modulate = Color.WHITE if ready else Color(0.5, 0.48, 0.58)
 		if cd > 0.0 and float(sk["cd"]) > 1.5:
-			var f := cd / float(sk["cd"])
+			var f := minf(cd / float(sk["cd"]), 1.0)
 			var pts := PackedVector2Array([c])
 			for n in 25:
 				pts.append(c + Vector2.from_angle(-PI / 2.0 + TAU * f * n / 24.0) * 31.0)
@@ -610,7 +876,8 @@ class SkillSlot extends Control:
 			_text(c + Vector2(0, 9), "%d" % ceili(cd), 26, Color.WHITE)
 		if ready:
 			draw_arc(c, 33, 0, TAU, 40, Color(1, 1, 1, 0.9), 2.5, true)
-		_text(Vector2(10, 16), Data.SKILL_KEYS[k], 17, Ui.SUN)
+		if not Ui.touch:
+			_text(Vector2(10, 16), Data.SKILL_KEYS[k], 17, Ui.SUN)
 		if sk["cost"] > 0:
 			_text(Vector2(size.x - 10, size.y - 1), str(sk["cost"]), 15, s.info()["gauge_cor"])
 	func _text(p: Vector2, t: String, sz: int, col: Color) -> void:
@@ -618,3 +885,32 @@ class SkillSlot extends Control:
 		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
 		draw_string_outline(f, p - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 7, Ui.INK)
 		draw_string(f, p - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+
+## Paladino: em que postura está, e a tecla que troca.
+class StanceSlot extends Control:
+	var s: PState
+	var icon: Ui.Icon
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon = Ui.Icon.new("", 54)
+		icon.position = Vector2(4, 2)
+		icon.show_behind_parent = true
+		add_child(icon)
+	func _draw() -> void:
+		var id := "postura%d" % s.mode
+		if icon.id != id:
+			icon.id = id
+			icon.queue_redraw()
+		icon.modulate = Color.WHITE if not s.downed else Color(0.5, 0.48, 0.58)
+		if not Ui.touch:
+			_text(Vector2(9, 15), "C", 17, Ui.SUN)
+		_text(Vector2(31, 70), "ATAQUE" if s.mode == 1 else "DEFESA", 14, Color("ffc24d") if s.mode == 1 else Color("a8d0ff"))
+	func _text(p: Vector2, t: String, sz: int, col: Color) -> void:
+		var f := Ui.font()
+		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+		draw_string_outline(f, p - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 7, Ui.INK)
+		draw_string(f, p - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+
+## Com um painel aberto, clicar é usar o painel, não atacar.
+func busy() -> bool:
+	return _menu != null or _end != null or _offer.visible or _gate_p != null

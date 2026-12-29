@@ -1,4 +1,4 @@
-name: Guaxinins (Windows)
+name: Guaxinins (Windows e Android)
 
 on:
   push:
@@ -45,13 +45,13 @@ jobs:
         run: |
           mkdir -p ~/.local/share/godot/export_templates out/Guaxinins
           cp -r ~/gd/templates ~/.local/share/godot/export_templates/${TEMPLATES}
-          VERSION="0.3.${{ github.run_number }}"
+          VERSION="0.4.${{ github.run_number }}"
           echo "VERSION=$VERSION" >> "$GITHUB_ENV"
           sed -i "s/^config\/version=.*/config\/version=\"$VERSION\"/" guaxinins_3_noites/project.godot
           # O plugin da Steam só traz a parte de Windows: o aviso de biblioteca ausente no Linux é esperado.
           ~/gd/godot --headless --path guaxinins_3_noites --import || true
           ~/gd/godot --headless --path guaxinins_3_noites --export-release Windows "$PWD/out/Guaxinins/Guaxinins.exe"
-          cp guaxinins_3_noites/LEIA-ME.txt out/Guaxinins/
+          cp guaxinins_3_noites/LEIA-ME.txt guaxinins_3_noites/CREDITOS.txt out/Guaxinins/
           test $(stat -c %s out/Guaxinins/Guaxinins.exe) -gt 110000000
           ls out/Guaxinins/steam_api64.dll out/Guaxinins/libgodotsteam*.dll
           cd out && zip -qr ../Guaxinins.zip Guaxinins && ls -la ../Guaxinins.zip
@@ -60,8 +60,96 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          NOTES="Extraia a pasta, abra a Steam e depois Guaxinins.exe. Todos na sala precisam da mesma versão."
+          NOTES="Windows (Guaxinins.zip): extraia a pasta, abra a Steam e depois Guaxinins.exe. Todos na sala precisam da mesma versão. Android (Guaxinins.apk): baixe pelo celular, abra o arquivo e autorize a instalação. Precisa de Android de 64 bits."
           git tag -f guaxinins && git push -f origin refs/tags/guaxinins
           gh release view guaxinins >/dev/null 2>&1 || gh release create guaxinins --title "Guaxinins $VERSION" --notes "$NOTES"
           gh release upload guaxinins Guaxinins.zip --clobber
           gh release edit guaxinins --title "Guaxinins $VERSION" --notes "$NOTES" --latest
+
+  android:
+    needs: windows
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Cache Godot
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: ~/gd
+          key: godot-${{ env.GODOT }}-android
+
+      - name: Download Godot and the Android template
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          mkdir -p ~/gd && cd /tmp
+          B="https://github.com/godotengine/godot/releases/download/${GODOT}"
+          curl -sSLf "$B/Godot_v${GODOT}_linux.x86_64.zip" -o g.zip
+          curl -sSLf "$B/Godot_v${GODOT}_export_templates.tpz" -o t.zip
+          unzip -q g.zip && mv "Godot_v${GODOT}_linux.x86_64" ~/gd/godot && chmod +x ~/gd/godot
+          unzip -qj t.zip templates/android_release.apk templates/version.txt -d ~/gd/templates
+
+      # A assinatura tem de ser sempre a mesma, senão o Android recusa a atualização. Ela fica num
+      # rascunho de release, que só quem administra o repositório enxerga.
+      - name: Signing key
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p ~/chave
+          if gh release list --limit 50 --json tagName --jq '.[].tagName' | grep -qx chave-android; then
+            gh release download chave-android --dir ~/chave
+          else
+            openssl rand -hex 16 | tr -d '\n' > ~/chave/senha.txt
+            keytool -genkeypair -keystore ~/chave/guaxinins.keystore -storetype PKCS12 -alias guaxinins -keyalg RSA -keysize 2048 \
+              -validity 10000 -storepass "$(cat ~/chave/senha.txt)" -dname "CN=Guaxinins"
+            gh release create chave-android --draft --title "Chave do Android (não publicar nem apagar)" \
+              --notes "Assinatura do APK. Sem ela, as atualizações deixam de instalar por cima." ~/chave/guaxinins.keystore ~/chave/senha.txt
+          fi
+          echo "::add-mask::$(cat ~/chave/senha.txt)"
+
+      - name: Export
+        run: |
+          mkdir -p ~/.local/share/godot/export_templates ~/.config/godot out
+          cp -r ~/gd/templates ~/.local/share/godot/export_templates/${TEMPLATES}
+          printf '[gd_resource type="EditorSettings" format=3]\n\n[resource]\nexport/android/android_sdk_path = "%s"\nexport/android/java_sdk_path = "%s"\n' "$ANDROID_HOME" "$JAVA_HOME_17_X64" > ~/.config/godot/editor_settings-4.7.tres
+          VERSION="0.4.${{ github.run_number }}"
+          sed -i "s/^config\/version=.*/config\/version=\"$VERSION\"/" guaxinins_3_noites/project.godot
+          sed -i "s/^version\/code=.*/version\/code=${{ github.run_number }}/; s/^version\/name=.*/version\/name=\"$VERSION\"/" guaxinins_3_noites/export_presets.cfg
+          rm -rf guaxinins_3_noites/addons/godotsteam   # a Steam não existe no celular
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PATH=~/chave/guaxinins.keystore GODOT_ANDROID_KEYSTORE_RELEASE_USER=guaxinins
+          export GODOT_ANDROID_KEYSTORE_RELEASE_PASSWORD="$(cat ~/chave/senha.txt)"
+          ~/gd/godot --headless --path guaxinins_3_noites --import || true
+          ~/gd/godot --headless --path guaxinins_3_noites --export-release Android "$PWD/out/Guaxinins.apk" 2>&1 | tee export.log
+          test -s out/Guaxinins.apk || { grep -i "error" export.log | head -8 | while read -r l; do echo "::error::$l"; done; exit 1; }
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          "$BT/apksigner" verify --print-certs out/Guaxinins.apk | head -3
+          "$BT/aapt" dump badging out/Guaxinins.apk | grep -E "^package|sdkVersion|native-code|launchable"
+          echo "::notice::APK $(du -m out/Guaxinins.apk | cut -f1) MB, $("$BT/aapt" dump badging out/Guaxinins.apk | grep -E "^sdkVersion|native-code" | tr '\n' ' ')"
+          # o mesmo jogo, para o Android de mentira do teste (processador de PC, já entrando na partida)
+          sed -i 's/^architectures\/arm64-v8a=.*/architectures\/arm64-v8a=false/; s/^architectures\/x86_64=.*/architectures\/x86_64=true/; s/^command_line\/extra_args=.*/command_line\/extra_args="-- --solo --relato --cls=bardo"/' guaxinins_3_noites/export_presets.cfg
+          ~/gd/godot --headless --path guaxinins_3_noites --export-release Android "$PWD/teste.apk" || true
+
+      - name: Publish at the fixed link
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload guaxinins out/Guaxinins.apk --clobber
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: teste-apk
+          path: teste.apk
+          retention-days: 3
+
+  # Abre o jogo num Android virtual, usa os dedos de verdade do sistema e conta o que aconteceu.
+  android-abre:
+    needs: android
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: teste-apk
+      - name: Open and touch
+        run: bash guaxinins_3_noites/tools/teste_android.sh

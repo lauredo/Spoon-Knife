@@ -27,7 +27,7 @@ func _ready() -> void:
 	_cli()
 
 func _keys() -> void:
-	var map := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN], "dash": [KEY_SPACE, KEY_SHIFT], "use": [KEY_E], "skill0": [KEY_Q], "skill1": [KEY_R], "skill2": [KEY_F]}
+	var map := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN], "dash": [KEY_SPACE, KEY_SHIFT], "use": [KEY_E], "skill0": [KEY_Q], "skill1": [KEY_R], "skill2": [KEY_F], "stance": [KEY_C], "map": [KEY_M, KEY_TAB]}
 	var axis := {"left": [JOY_AXIS_LEFT_X, -1.0], "right": [JOY_AXIS_LEFT_X, 1.0], "up": [JOY_AXIS_LEFT_Y, -1.0], "down": [JOY_AXIS_LEFT_Y, 1.0]}
 	for a: String in map:
 		InputMap.add_action(a, 0.25)
@@ -46,15 +46,26 @@ func _keys() -> void:
 	var x := InputEventJoypadButton.new()
 	x.button_index = JOY_BUTTON_X
 	InputMap.action_add_event("use", x)
+	var dp := InputEventJoypadButton.new()
+	dp.button_index = JOY_BUTTON_DPAD_UP
+	InputMap.action_add_event("stance", dp)
+	var mp := InputEventJoypadButton.new()
+	mp.button_index = JOY_BUTTON_BACK
+	InputMap.action_add_event("map", mp)
 	var pads := [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_Y]
-	var mice := [MOUSE_BUTTON_LEFT, MOUSE_BUTTON_RIGHT, MOUSE_BUTTON_MIDDLE]
 	for k in 3:
 		var p := InputEventJoypadButton.new()
 		p.button_index = pads[k]
 		InputMap.action_add_event("skill%d" % k, p)
+	for q: Array in [["attack", MOUSE_BUTTON_LEFT], ["cancel", MOUSE_BUTTON_RIGHT]]:
+		InputMap.add_action(q[0], 0.4)
 		var mb := InputEventMouseButton.new()
-		mb.button_index = mice[k]
-		InputMap.action_add_event("skill%d" % k, mb)
+		mb.button_index = q[1]
+		InputMap.action_add_event(q[0], mb)
+	var rt := InputEventJoypadMotion.new()
+	rt.axis = JOY_AXIS_TRIGGER_RIGHT
+	rt.axis_value = 1.0
+	InputMap.action_add_event("attack", rt)
 
 # ── Palco do menu ───────────────────────────────────────────────────────────
 
@@ -63,7 +74,7 @@ func _build_stage() -> void:
 	add_child(_stage)
 	_world = World.new()
 	_stage.add_child(_world)
-	_world.build(2026)
+	_world.build(2026, true)
 	_world.rotation.y = 0.5   # alinha um caminho com a câmera (sem poste na frente da turma)
 	_cam = Camera3D.new()
 	_cam.fov = 34.0
@@ -76,6 +87,13 @@ func _process(d: float) -> void:
 	if _stage == null or not _stage.visible:
 		return
 	_t += d
+	if Ui.touch:   # o teclado do celular não pode cobrir o campo
+		var f := get_viewport().gui_get_focus_owner() as LineEdit
+		var up := 0.0
+		if f != null:
+			var free := 720.0 - DisplayServer.virtual_keyboard_get_height() * 720.0 / maxf(DisplayServer.window_get_size().y, 1.0)
+			up = minf(0.0, free - 14.0 - f.position.y - f.size.y - (f.get_parent() as Control).global_position.y)
+		_ui.offset.y = lerpf(_ui.offset.y, up, 1.0 - exp(-14.0 * d))
 	_cam.position = Vector3(1.6 + sin(_t * 0.16) * 0.35, 3.3, 18.2)
 	_cam.look_at(Vector3(-1.5, 2.35, 2.0))
 	_world.set_time(0.0, true, 0.0, d)
@@ -84,6 +102,8 @@ func _process(d: float) -> void:
 		r.set_night(0.5)
 
 # ── Páginas ─────────────────────────────────────────────────────────────────
+
+var _tab := 0   # postura mostrada na ficha do Paladino
 
 func _open(page: String) -> void:
 	_page = page
@@ -100,20 +120,27 @@ func _open(page: String) -> void:
 	t2.position = Vector2(66, 132)
 	root.add_child(t2)
 	_box = VBoxContainer.new()
-	_box.position = Vector2(64, 206)
+	_box.position = Vector2(64 + Ui.inset() * 0.5, 206)
 	_box.add_theme_constant_override("separation", 9)
 	root.add_child(_box)
 	match page:
 		"menu": _page_menu()
 		"sala": _page_room()
 		"toca": _page_den()
-	if page != "toca":
+		"creditos": _page_credits()
+		"ajustes": _page_settings()
+	if not page in ["toca", "creditos", "ajustes"]:
 		_class_picker(root)
 	_cast(page)
 	var ver := str(ProjectSettings.get_setting("application/config/version", "teste"))
 	var vl := Ui.label("versão %s" % ver, 13, Color(1, 1, 1, 0.55), 5)
-	vl.position = Vector2(1130, 696)
+	vl.position = Vector2(1130, 700)
 	root.add_child(vl)
+	if page == "menu":
+		var cb := Ui.button("Créditos" if not Ui.touch else "Ajustes", Color("a9a3bd"), _open.bind("creditos" if not Ui.touch else "ajustes"), 110)
+		cb.add_theme_font_size_override("font_size", 15)
+		cb.position = Vector2(742, 74)
+		root.add_child(cb)
 	if _newer != "" and page == "menu":
 		var nb := Ui.button("Versão nova! Baixar %s" % _newer, Ui.LEAF, OS.shell_open.bind(PAGE), 330)
 		nb.position = Vector2(500, 24)
@@ -133,6 +160,7 @@ func _page_menu() -> void:
 		Meta.player_name = t
 		Meta.save())
 	_box.add_child(nm)
+	_box.add_child(_map_picker(true))
 	_box.add_child(Ui.button("Jogar sozinho", Ui.SUN, func() -> void:
 		Net.solo()
 		Net.start_run(), 340))
@@ -145,7 +173,7 @@ func _page_menu() -> void:
 	var h := HBoxContainer.new()
 	h.add_theme_constant_override("separation", 8)
 	var ip := LineEdit.new()
-	ip.placeholder_text = "Código da sala"
+	ip.placeholder_text = "Código da sala" if not Ui.touch else "Endereço da sala"
 	ip.custom_minimum_size = Vector2(212, 54)
 	ip.text_submitted.connect(func(t: String) -> void:
 		var e := Net.join(t)
@@ -155,16 +183,30 @@ func _page_menu() -> void:
 		var err := Net.join(ip.text)
 		_say(err if err != "" else "Procurando a sala..."), 120))
 	_box.add_child(h)
-	_box.add_child(Ui.button("Toca  ·  %d tampinhas" % Meta.caps, Color("d9a8ff"), _open.bind("toca"), 340))
-	_box.add_child(Ui.button("Sair", Color("a9a3bd"), get_tree().quit, 340))
+	var h2 := HBoxContainer.new()
+	h2.add_theme_constant_override("separation", 8)
+	h2.add_child(Ui.button("Toca  ·  %d" % Meta.caps, Color("d9a8ff"), _open.bind("toca"), 212))
+	h2.add_child(Ui.button("Sair", Color("a9a3bd"), get_tree().quit, 120))
+	_box.add_child(h2)
+	if not Ui.touch:   # no celular ficam na página de ajustes
+		_box.add_child(Ui.volume("vol_music"))
+		_box.add_child(Ui.volume("vol_sfx"))
+
+func _page_settings() -> void:
+	_box.add_child(Ui.label("Ajustes", 28, Ui.SUN, 8))
 	_box.add_child(Ui.volume("vol_music"))
 	_box.add_child(Ui.volume("vol_sfx"))
+	_box.add_child(Ui.graphics(340, func() -> void: _world.set_look(Meta.look)))
+	_box.add_child(Ui.label("Se o jogo travar ou o celular esquentar, use Leve.", 15, Ui.PAPER, 6))
+	_box.add_child(Ui.button("Créditos", Color("a9a3bd"), _open.bind("creditos"), 340))
+	_box.add_child(Ui.button("Voltar", Ui.LEAF, _open.bind("menu"), 340))
 
 func _page_room() -> void:
 	_box.add_child(Ui.label("Sala  ·  %d de %d" % [Net.players.size(), Net.MAX_PLAYERS], 26, Ui.PAPER, 8))
 	for id: int in Net.players:
 		var p: Dictionary = Net.players[id]
 		_box.add_child(Ui.label("●  %s, %s%s" % [p["name"], Data.CLASSES[p["cls"]]["nome"], "  (anfitrião)" if id == 1 else ""], 22, Raccoon.COLORS[p["color"]].lightened(0.2), 8))
+	_box.add_child(_map_picker(multiplayer.is_server()))
 	if multiplayer.is_server():
 		_box.add_child(Ui.button("Começar!", Ui.SUN, Net.start_run, 340))
 		if Rooms.code != "":
@@ -180,6 +222,66 @@ func _page_room() -> void:
 	_box.add_child(Ui.button("Sair da sala", Color("ff8f80"), func() -> void:
 		Net.leave()
 		_open("menu"), 340))
+
+## Escolha do mapa: setas para quem manda na sala, só o nome para os outros.
+func _map_picker(mine: bool) -> Control:
+	var ids: Array = Meta.open_maps() + ([""] if Meta.stage > 0 else [])
+	var at := maxi(0, ids.find(Net.map))
+	var info: Dictionary = Data.MAPS.get(Net.map, {"nome": "Sortear mapa", "desc": "Um dos que vocês já abriram."})
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 0)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 6)
+	v.add_child(h)
+	var nm := Ui.label(info["nome"], 20, Ui.SUN, 8)
+	nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+	nm.size_flags_horizontal = Control.SIZE_EXPAND_FILL
+	h.custom_minimum_size = Vector2(340, 0)
+	for k: int in [-1, 1]:
+		if mine and ids.size() > 1:
+			h.add_child(Ui.button("<" if k < 0 else ">", Ui.SUN, func() -> void:
+				Net.choose_map(ids[posmod(at + k, ids.size())])
+				if _page == "menu":
+					_open("menu"), 46))
+		if k < 0:
+			h.add_child(nm)
+	var ds := Ui.label(info["desc"], 14, Color(1, 1, 1, 0.85), 6)
+	ds.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	ds.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+	ds.custom_minimum_size = Vector2(340, 0)
+	v.add_child(ds)
+	if mine:   # a fila de mapas: vencidos, o de agora e os que faltam
+		var row := HBoxContainer.new()
+		row.alignment = BoxContainer.ALIGNMENT_CENTER
+		row.add_theme_constant_override("separation", 6)
+		v.add_child(row)
+		for k in Data.MAP_IDS.size():
+			var won := k < Meta.stage
+			var open := k <= Meta.stage
+			var chip := PanelContainer.new()
+			chip.add_theme_stylebox_override("panel", Ui.box(Ui.LEAF.darkened(0.35) if won else (Color("7a5a14") if open else Color(0.18, 0.15, 0.25, 0.9)), 8, 2, Ui.LEAF if won else (Ui.SUN if open else Color(1, 1, 1, 0.2)), 4))
+			chip.add_child(Ui.label(["Parque", "Praia", "Ferro", "Largo"][k], 13, Color.WHITE if open else Color(1, 1, 1, 0.45)))
+			row.add_child(chip)
+		if Meta.stage < Data.MAP_IDS.size() - 1:
+			var nx := Ui.label("Vença em %s para abrir o próximo" % Data.MAPS[Data.MAP_IDS[Meta.stage]]["nome"], 13, Color(1, 1, 1, 0.7), 5)
+			nx.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+			v.add_child(nx)
+	return v
+
+func _page_credits() -> void:
+	var pn := PanelContainer.new()
+	pn.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.07, 0.18, 0.92), 18, 3, Ui.SUN, 16))
+	_box.add_child(pn)
+	var v := VBoxContainer.new()
+	v.add_theme_constant_override("separation", 8)
+	pn.add_child(v)
+	for b: Array in Data.CREDITS:
+		v.add_child(Ui.label(b[0], 22, Ui.SUN, 8))
+		v.add_child(Ui.label(b[1], 16, Ui.PAPER, 0))
+	var back := Ui.button("Voltar", Ui.LEAF, _open.bind("menu"), 200)
+	back.size_flags_horizontal = Control.SIZE_SHRINK_BEGIN
+	_box.add_child(back)
 
 func _page_den() -> void:
 	_box.add_child(Ui.label("A toca  ·  %d tampinhas" % Meta.caps, 26, Ui.SUN, 8))
@@ -211,7 +313,7 @@ func _on_closed(reason: String) -> void:
 
 # ── Partida ─────────────────────────────────────────────────────────────────
 
-func _start_game(seed_value: int) -> void:
+func _start_game(seed_value: int, map_id: String) -> void:
 	_drop_game()
 	_stage.visible = false
 	_ui.visible = false
@@ -219,7 +321,7 @@ func _start_game(seed_value: int) -> void:
 	_game = Game.new()
 	_game.name = "Game"
 	add_child(_game)
-	_game.setup(seed_value)
+	_game.setup(seed_value, map_id)
 
 func _drop_game() -> void:
 	if _game != null:
@@ -256,6 +358,44 @@ func _cli() -> void:
 			print("STEAM ", Net.host(true))
 		elif a.begins_with("--join="):
 			Net.join(a.trim_prefix("--join="))
+		elif a == "--relato":
+			_report()
+
+## Teste no aparelho: escreve no registro o que está acontecendo, a cada 2 s.
+func _report() -> void:
+	while true:
+		await get_tree().create_timer(2.0).timeout
+		var t := "RELATO %s tela=%s quadros=%d" % [RenderingServer.get_current_rendering_method(), get_viewport().get_visible_rect().size, Engine.get_frames_per_second()]
+		if _game != null and _game.states.has(_game.me):
+			var s: PState = _game.states[_game.me]
+			var k := Vector2(DisplayServer.window_get_size()) / get_viewport().get_visible_rect().size
+			if _game.gating and _game.hud._gate_map != null:
+				t += " porta=%s" % ((_game.hud._gate_map.get_child(3) as Control).get_global_rect().get_center() * k).round()
+			if _game.hud.touch != null:
+				t += " alavanca=%s golpe=%s" % [(_game.hud.touch._rest() * k).round(), (_game.hud.touch.spot("atk") * k).round()]
+			t += " entrada=%s pos=%s vida=%d bichos=%d ataque=%s menu=%s mapa=%s" % [_game.gating, s.pos.round(), s.hp, _game.foes.size(), s.atk, _game.hud._menu != null, _game.hud._big != null]
+		print(t)
+
+## Botão voltar do Android, e o aplicativo saindo da frente (ligação, outra tela).
+func _notification(what: int) -> void:
+	if what == NOTIFICATION_WM_GO_BACK_REQUEST:
+		if _game != null:
+			var h: Hud = _game.hud
+			if h._big != null:
+				h.toggle_map()
+			elif h._end == null:
+				h._toggle_menu()
+		elif _page == "menu":
+			get_tree().quit()
+		else:
+			if _page == "sala":
+				Net.leave()
+			_open("menu")
+	elif what == NOTIFICATION_APPLICATION_PAUSED and _game != null and _game.hud != null:
+		if _game.hud.touch != null:
+			_game.hud.touch.drop()
+		if not Net.online and not _game.hud.busy():
+			_game.hud._toggle_menu()
 
 func _exit_tree() -> void:
 	if _stage != null and _stage.get_parent() == null:
@@ -301,7 +441,7 @@ func _class_picker(root: Control) -> void:
 	var d: Dictionary = Data.CLASSES[Meta.cls]
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.07, 0.18, 0.86), 18, 3, d["cor"], 16))
-	p.position = Vector2(866, 24)
+	p.position = Vector2(866 if not Ui.touch else get_viewport().get_visible_rect().size.x - 414.0 - Ui.inset(), 24)
 	p.custom_minimum_size = Vector2(390, 0)
 	root.add_child(p)
 	var v := VBoxContainer.new()
@@ -309,13 +449,25 @@ func _class_picker(root: Control) -> void:
 	p.add_child(v)
 	v.add_child(Ui.label("%s  ·  %s" % [d["nome"], d["papel"]], 24, d["cor"]))
 	_line(v, d["resumo"], 15, Color(1, 1, 1, 0.92))
-	_line(v, "%s: %s" % [d["gauge"], d["gauge_como"]], 15, d["gauge_cor"])
-	_line(v, "%s. %s" % [d["arma"], d["arma_desc"]], 14, Color(1, 1, 1, 0.8))
+	var two: String = "2" if d.has("skills2") and _tab == 1 else ""
+	if d.has("skills2"):
+		var tabs := HBoxContainer.new()
+		tabs.add_theme_constant_override("separation", 8)
+		for k in 2:
+			var tb := Ui.button(["Defesa", "Ataque"][k], [Color("8fc4ff"), Color("ffc24d")][k].darkened(0.0 if _tab == k else 0.5), func() -> void:
+				_tab = k
+				_open(_page), 174)
+			tb.add_theme_font_size_override("font_size", 16)
+			tb.custom_minimum_size.y = 36
+			tabs.add_child(tb)
+		v.add_child(tabs)
+	_line(v, "%s: %s" % [d["gauge"], d["gauge_como" + two]], 15, d["gauge_cor"])
+	_line(v, "%s. %s" % [d["arma"], d["arma_desc" + two]], 14, Color(1, 1, 1, 0.8))
 	for k in 3:
-		var s: Dictionary = d["skills"][k]
+		var s: Dictionary = d["skills" + two][k]
 		var h := HBoxContainer.new()
 		h.add_theme_constant_override("separation", 10)
-		h.add_child(Ui.Icon.new(Meta.cls + str(k), 40))
+		h.add_child(Ui.Icon.new(Meta.cls + str(k + (3 if two != "" else 0)), 40))
 		var t := VBoxContainer.new()
 		t.add_theme_constant_override("separation", 0)
 		t.size_flags_horizontal = Control.SIZE_EXPAND_FILL

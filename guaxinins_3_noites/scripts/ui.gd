@@ -7,6 +7,35 @@ const PAPER := Color("fff6e4")
 const SUN := Color("ffc53d")
 const LEAF := Color("6fd07a")
 static var _font: SystemFont
+static var touch := OS.has_feature("mobile") or "--toque" in OS.get_cmdline_user_args()
+const TAP := [["Mire e clique", "Arraste para mirar e solte"], ["Clique para", "Segure o ataque para"], ["na direção do mouse", "na direção da mira"], ["o amigo que estiver debaixo do mouse", "o amigo mais ferido por perto"],
+	["perto do mouse", "perto da mira"], ["no mouse", "na mira"], ["Clique num número ou aperte 1 a 8", "Toque num número"], ["M fecha. O jogo não para!", "Toque para fechar. O jogo não para!"], ["[E] ", ""], ["Clique ou aperte 1, 2, 3", "Toque numa carta"], ["Troca de postura com C", "Troca de postura"], ["[Q] ", ""], ["[R] ", ""], ["[F] ", ""]]
+
+## No celular, os textos falam de dedo e não de mouse.
+static func say(t: String) -> String:
+	if touch:
+		for q: Array in TAP:
+			t = t.replace(q[0], q[1])
+	return t
+
+## Espaço do recorte da câmera, nos dois lados: o aparelho pode virar.
+static func inset() -> float:
+	if not OS.has_feature("mobile"):
+		return 0.0
+	var w := DisplayServer.window_get_size()
+	var a := DisplayServer.get_display_safe_area()
+	return clampf(maxi(a.position.x, w.x - a.end.x) * 720.0 / maxf(w.y, 1.0), 0.0, 90.0)
+
+const LOOKS := ["Leve", "Médio", "Bonito"]
+## Botão que troca a qualidade da imagem (só no celular).
+static func graphics(width: float, changed: Callable) -> Button:
+	var b: Button
+	b = button("Gráficos: %s" % LOOKS[Meta.look], Color("6fc3ff"), func() -> void:
+		Meta.look = (Meta.look + 1) % 3
+		Meta.save()
+		b.text = "Gráficos: %s" % LOOKS[Meta.look]
+		changed.call(), width)
+	return b
 
 static func font() -> Font:
 	if _font == null:
@@ -36,8 +65,8 @@ static func box(bg: Color, radius := 14, border := 0, bc := Color.WHITE, pad := 
 
 static func label(text: String, size := 18, col := PAPER, outline := 0) -> Label:
 	var l := Label.new()
-	l.text = text
-	l.add_theme_font_size_override("font_size", size)
+	l.text = say(text)
+	l.add_theme_font_size_override("font_size", size + 3 if touch and size < 19 else size)
 	l.add_theme_color_override("font_color", col)
 	if outline > 0:
 		l.add_theme_constant_override("outline_size", outline)
@@ -83,17 +112,33 @@ class Icon extends Control:
 		for cl: String in Data.CLASS_IDS:
 			if id.begins_with(cl):
 				c = Data.CLASSES[cl]["cor"]
+		var base := id
+		var gem := {}
+		for cl: String in Data.CLASS_IDS:   # arma de arsenal: o desenho da classe, com a cor e o selo dela
+			if id.begins_with(cl + "w"):
+				gem = Data.WEAPONS[cl][int(id.right(1)) - 1]
+				c = gem["cor"]
+				base = cl + "arma"
+		if id == "postura1":
+			c = Color("ffb03d")
+		elif id == "postura0":
+			c = Color("6fa8ff")
 		draw_circle(Vector2.ZERO, 31, Ui.INK)
 		draw_circle(Vector2.ZERO, 27.5, c)
 		draw_circle(Vector2(0, -4), 22, c.lightened(0.22))
 		var i := Ui.INK
 		var w := Color.WHITE
-		match id:
+		match base:
 			"paladinoarma":
 				draw_line(Vector2(-12, 14), Vector2(13, -15), i, 9, true)
 				draw_line(Vector2(-6, 7), Vector2(12, -14), Color("eef4ff"), 5, true)
 				draw_line(Vector2(-13, 1), Vector2(0, 14), Color("ffcf4d"), 5, true)
-			"paladino0":
+			"postura1":
+				for q: float in [-1.0, 1.0]:
+					draw_line(Vector2(-13 * q, 15), Vector2(12 * q, -16), i, 8, true)
+					draw_line(Vector2(-9 * q, 10), Vector2(11 * q, -15), Color("eef4ff"), 4, true)
+					draw_line(Vector2(-14 * q, 5), Vector2(-4 * q, 14), Color("e2341d"), 4, true)
+			"paladino0", "postura0":
 				draw_colored_polygon(PackedVector2Array([Vector2(0, -19), Vector2(15, -12), Vector2(12, 8), Vector2(0, 19), Vector2(-12, 8), Vector2(-15, -12)]), i)
 				draw_colored_polygon(PackedVector2Array([Vector2(0, -14), Vector2(11, -9), Vector2(8, 6), Vector2(0, 14), Vector2(-8, 6), Vector2(-11, -9)]), Color("eef4ff"))
 				draw_rect(Rect2(-2, -10, 4, 20), Color("ffcf4d"))
@@ -106,6 +151,27 @@ class Icon extends Control:
 				draw_arc(Vector2.ZERO, 15, 0, TAU, 28, Color("ffe08a"), 5, true)
 				for n in 8:
 					draw_line(Vector2.from_angle(TAU * n / 8.0) * 5, Vector2.from_angle(TAU * n / 8.0) * 12, i, 3, true)
+			"paladino3":
+				draw_line(Vector2(-13, 16), Vector2(5, -4), i, 8, true)
+				draw_line(Vector2(-12, 15), Vector2(5, -4), Color("b9743c"), 4, true)
+				draw_set_transform(size * 0.5 + Vector2(6, -6) * k, 0.74, Vector2.ONE * k)
+				draw_rect(Rect2(-15, -9, 30, 18), i)
+				draw_rect(Rect2(-12, -6, 24, 12), Color("ffe27a"))
+				draw_rect(Rect2(-3, -6, 6, 12), w)
+				draw_set_transform(size * 0.5, 0.0, Vector2.ONE * k)
+			"paladino4":
+				for q: Array in [[i, 1.0], [Color("ff8fa8"), 0.74]]:
+					var z: float = q[1]
+					draw_circle(Vector2(-8, -5) * z, 10 * z, q[0])
+					draw_circle(Vector2(8, -5) * z, 10 * z, q[0])
+					draw_colored_polygon(PackedVector2Array([Vector2(-17, -1) * z, Vector2(17, -1) * z, Vector2(0, 19) * z]), q[0])
+				draw_rect(Rect2(-2.5, -9, 5, 17), w)
+				draw_rect(Rect2(-8, -4, 16, 5), w)
+			"paladino5":
+				for q: Array in [[i, 3.0], [Color("ffe27a"), 0.0]]:
+					var o: float = q[1]
+					draw_rect(Rect2(-4 - o, -18 - o, 8 + o * 2, 36 + o * 2), q[0])
+					draw_rect(Rect2(-13 - o, -9 - o, 26 + o * 2, 8 + o * 2), q[0])
 			"bardoarma":
 				draw_arc(Vector2(-6, 0), 16, -1.2, 1.2, 16, i, 5, true)
 				draw_line(Vector2(0, -15), Vector2(0, 15), w, 2, true)
@@ -138,25 +204,26 @@ class Icon extends Control:
 				draw_colored_polygon(PackedVector2Array([Vector2(-7, -20), Vector2(7, -20), Vector2(11, 12), Vector2(-11, 12)]), Color("ffd86b"))
 				draw_arc(Vector2(0, 10), 15, 0, TAU, 24, i, 3.5, true)
 			"blackarma":
-				draw_circle(Vector2(3, 2), 13, Color("e2441d"))
-				draw_circle(Vector2(5, 4), 8, Color("ffb02e"))
-				draw_colored_polygon(PackedVector2Array([Vector2(-18, -12), Vector2(2, -10), Vector2(-8, 4)]), Color("e2441d"))
+				draw_line(Vector2(-14, 14), Vector2(8, -8), Color("ff8a2e"), 5, true)
+				draw_circle(Vector2(8, -8), 9, Color("e2341d"))
+				draw_circle(Vector2(9, -9), 5, Color("ffe27a"))
 			"black0":
-				for n in 3:
-					var v := Vector2.from_angle(PI * n / 3.0 + PI / 6.0)
-					draw_line(v * -17, v * 17, Color("d6f4ff"), 4.5, true)
-				draw_circle(Vector2.ZERO, 5, Color("6fd0ff"))
-			"black1":
+				draw_colored_polygon(PackedVector2Array([Vector2(-20, -16), Vector2(2, -15), Vector2(-12, 4)]), Color("ff8a2e"))
+				draw_circle(Vector2(4, 3), 16, Color("e2341d"))
+				draw_circle(Vector2(6, 5), 11, Color("ff8a2e"))
+				draw_circle(Vector2(8, 7), 6, Color("ffe27a"))
+			"black2":
 				draw_arc(Vector2.ZERO, 17, 0, TAU, 28, Color("5b2fb0"), 3.5, true)
 				var pts := PackedVector2Array()
 				for n in 6:
 					pts.append(Vector2.from_angle(-PI / 2.0 + TAU * (n * 2 % 5) / 5.0) * 15)
 				draw_polyline(pts, Color("5b2fb0"), 3, true)
-			"black2":
-				for n in 9:
-					var v := Vector2.from_angle(TAU * n / 9.0)
-					draw_colored_polygon(PackedVector2Array([v * 21, v.rotated(0.45) * 9, v.rotated(-0.45) * 9]), Color("e2341d"))
-				draw_circle(Vector2.ZERO, 10, Color("ffcf4d"))
+			"black1":
+				draw_colored_polygon(PackedVector2Array([Vector2(-21, -21), Vector2(15, -5), Vector2(-5, 15)]), Color("ff8a2e"))
+				draw_colored_polygon(PackedVector2Array([Vector2(-13, -13), Vector2(12, -1), Vector2(-1, 12)]), Color("ffe27a"))
+				draw_circle(Vector2(7, 7), 12, Color("4a332e"))
+				draw_circle(Vector2(4, 5), 2.6, Color("ff8a2e"))
+				draw_circle(Vector2(11, 10), 3.2, Color("ff8a2e"))
 			"forca":
 				for n in 3:
 					var o := Vector2(-9 + n * 9, 0)
@@ -208,6 +275,33 @@ class Icon extends Control:
 				draw_circle(Vector2(-6, -5), 7.8, r)
 				draw_circle(Vector2(6, -5), 7.8, r)
 				draw_colored_polygon(PackedVector2Array([Vector2(-13, -2), Vector2(13, -2), Vector2(0, 15)]), r)
+		if not gem.is_empty():
+			_seal(Vector2(17, -17), gem["el"])
+
+	## Selo do elemento no canto da arma.
+	func _seal(o: Vector2, el: String) -> void:
+		draw_circle(o, 13, Ui.INK)
+		var c: Color = Game.EL_COL[el]
+		match el:
+			"fogo":
+				draw_colored_polygon(PackedVector2Array([o + Vector2(0, -10), o + Vector2(7, 2), o + Vector2(4, 8), o + Vector2(-4, 8), o + Vector2(-7, 2)]), c)
+				draw_circle(o + Vector2(0, 4), 3.0, Color("ffe27a"))
+			"gelo":
+				for n in 3:
+					var v := Vector2.from_angle(PI * n / 3.0 + PI / 6.0) * 9.0
+					draw_line(o - v, o + v, c, 2.6, true)
+			"raio":
+				draw_polyline(PackedVector2Array([o + Vector2(3, -9), o + Vector2(-4, 1), o + Vector2(4, 0), o + Vector2(-3, 9)]), c, 3.4, true)
+			"sede":
+				draw_circle(o + Vector2(0, 3), 6, c)
+				draw_colored_polygon(PackedVector2Array([o + Vector2(0, -10), o + Vector2(5.4, 0.5), o + Vector2(-5.4, 0.5)]), c)
+			"lua":
+				draw_circle(o, 8.5, c)
+				draw_circle(o + Vector2(4, -2), 7.0, Ui.INK)
+			"rosa":
+				for n in 5:
+					draw_circle(o + Vector2.from_angle(TAU * n / 5.0 - PI / 2.0) * 5.0, 4.0, c)
+				draw_circle(o, 3.0, Color("ffe27a"))
 
 static func volume(which: String) -> Control:
 	var h := HBoxContainer.new()

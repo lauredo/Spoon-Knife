@@ -1,0 +1,26 @@
+GUAXININS: 3 NOITES - CREDITOS DE AUDIO
+
+MUSICAS
+Kevin MacLeod (incompetech.com)
+Licenciadas sob Creative Commons Atribuicao 4.0: http://creativecommons.org/licenses/by/4.0/
+Cortadas em laco e com o volume ajustado para o jogo.
+  Menu ............ "Sneaky Snitch"
+  Dia ............. "Marty Gots a Plan"
+  Briga de dia .... "Professor Umlaut"
+  Noite ........... "Bass Walker"
+  Briga a noite ... "Grim Idol"
+  Chefe ........... "Obliteration"
+  Bardo ........... "Pippin the Hunchback"
+  Vitoria ......... "Heroic Reception"
+  Derrota ......... "Der Kleber Sting"
+
+EFEITOS SONOROS
+Montados com gravacoes em dominio publico (CC0) do OpenGameArt.org:
+  rubberduck ..... 80 CC0 RPG SFX, 80 CC0 creature SFX, 100 CC0 metal and wood SFX,
+                   75 CC0 breaking / falling / hit sfx
+  artisticdude ... RPG Sound Pack, Swishes Sound Pack
+  StarNinjas ..... 20 Sword Sound Effects
+  Kenney ......... Interface Sounds (kenney.nl)
+  Ben Jaszczak e Brian Nelson (Still North Media) ... Medieval Sound Effects: Weapon Textures
+  LEGIT Audio .... Fire Staff Collection
+  Julien Matthey . JM FX Fireball 01

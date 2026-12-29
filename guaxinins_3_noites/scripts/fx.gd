@@ -13,6 +13,8 @@ var _nums: Array[Label3D] = []
 var _num_t: PackedFloat32Array = []
 var _num_i := 0
 var _rings: Array[Dictionary] = []
+var _beams: Array[Dictionary] = []   # miras laser: {n, at, t}
+var _glows: Array[Dictionary] = []   # chão que solta brasa: {p, r, c, t}
 
 func _ready() -> void:
 	_mm = MultiMesh.new()
@@ -25,7 +27,7 @@ func _ready() -> void:
 	mi.multimesh = _mm
 	mi.material_override = MB.toon(0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-130, -5, -130), Vector3(260, 30, 260))
+	mi.custom_aabb = AABB(Vector3(-160, -5, -160), Vector3(320, 30, 320))
 	add_child(mi)
 	for k in MAX_NUM:
 		var l := Label3D.new()
@@ -75,6 +77,7 @@ func ring(p: Vector2, r: float, col: Color, style := 0, time := 0.4, size := Vec
 	_rings.append({"n": mi, "m": m, "t": 0.0, "l": time})
 
 func _process(d: float) -> void:
+	_tick_more(d)
 	var n := 0
 	var k := 0
 	while k < _p.size():
@@ -111,6 +114,101 @@ func _process(d: float) -> void:
 			_rings.remove_at(j)
 		else:
 			g["m"].set_shader_parameter("t", g["t"])
+			if g.has("r1"):   # cerco fechando
+				g["n"].scale = Vector3.ONE * lerpf(1.0, g["r1"], g["t"])
+			if g.has("who") and is_instance_valid(g["who"]):
+				g["n"].position.x = g["who"].position.x
+				g["n"].position.z = g["who"].position.z
+
+## O último anel passa a andar com alguém / a apontar para um lado.
+func follow(who: Node3D) -> void:
+	_rings[-1]["who"] = who
+
+func aim_last(dir: Vector2) -> void:
+	_rings[-1]["m"].set_shader_parameter("ang0", dir.angle())
+
+func gust(p: Vector2, r: float, time: float, pull: bool) -> void:
+	ring(p, r, Color("ff9a6a") if pull else Color("e4f2ff"), 11 if pull else 12, time)
+
+func embers(p: Vector2, r: float, col: Color, time: float) -> void:
+	_glows.append({"p": p, "r": r, "c": col, "t": time, "edge": false})
+
+func siege(p: Vector2, r0: float, r1: float, time: float) -> void:
+	ring(p, r0 / 0.93, Color("ff7a2e"), 10, time)
+	_rings[-1]["r1"] = r1 / r0
+	_glows.append({"p": p, "r": r0, "r1": r1, "l": time, "c": Color("ff8a2e"), "t": time, "edge": true})
+
+## Mira que segue: at devolve [de, para] a cada quadro.
+func laser(at: Callable, time: float) -> void:
+	var q := PlaneMesh.new()
+	q.size = Vector2.ONE
+	var m := StandardMaterial3D.new()
+	m.shading_mode = BaseMaterial3D.SHADING_MODE_UNSHADED
+	m.transparency = BaseMaterial3D.TRANSPARENCY_ALPHA
+	m.albedo_color = Color(1.0, 0.15, 0.12, 0.8)
+	m.no_depth_test = true
+	var mi := MB.inst(q, m, false)
+	mi.visible = false
+	add_child(mi)
+	_beams.append({"n": mi, "at": at, "t": time})
+
+## Parede de água com uma passagem, andando até o fim do caminho.
+func wave(p: Vector2, dir: Vector2, half: float, gap: float, hole: float, speed: float, dist: float) -> void:
+	var root := Node3D.new()
+	var side := dir.orthogonal()
+	root.position = Vector3(p.x, 0, p.y)
+	root.rotation.y = -side.angle()
+	add_child(root)
+	for s: Array in [[-half, gap - hole], [gap + hole, half]]:
+		var ln: float = s[1] - s[0]
+		if ln < 0.5:
+			continue
+		var b := MB.new()
+		b.cyl(Vector3(0, 0.35, 0), 0.85, 0.85, ln, Color(0.24, 0.62, 0.86, 0.75), Vector3(0, 0, 90), 14)
+		b.cyl(Vector3(0, 1.10, 0), 0.32, 0.32, ln * 0.98, Color(0.94, 0.99, 1.0, 0.7), Vector3(0, 0, 90), 10)
+		for k in int(ln / 1.1):
+			b.ball(Vector3(-ln * 0.5 + 0.55 + k * 1.1, 1.05 + (k % 3) * 0.12, 0.15 * (k % 2)), Vector3(0.42, 0.34, 0.42), Color(1, 1, 1, 0.8))
+		var mi := MB.inst(b.build(), MB.toon(0.0), true)
+		mi.position.x = (s[0] + s[1]) * 0.5
+		root.add_child(mi)
+	var to := p + dir * dist
+	root.scale.y = 0.1
+	var tw := root.create_tween()
+	tw.tween_property(root, "position", Vector3(to.x, 0, to.y), dist / speed)
+	tw.parallel().tween_property(root, "scale:y", 1.0, 0.35)
+	tw.tween_property(root, "scale:y", 0.05, 0.2)
+	tw.tween_callback(root.queue_free)
+
+func _tick_more(d: float) -> void:
+	for k in range(_beams.size() - 1, -1, -1):
+		var q := _beams[k]
+		q["t"] -= d
+		var ab: Array = (q["at"] as Callable).call()
+		if q["t"] <= 0.0 or ab.is_empty():
+			q["n"].queue_free()
+			_beams.remove_at(k)
+			continue
+		var v: Vector2 = ab[1] - ab[0]
+		var c: Vector2 = (ab[0] + ab[1]) * 0.5
+		q["n"].visible = true
+		q["n"].position = Vector3(c.x, 0.9, c.y)
+		q["n"].rotation.y = atan2(v.x, v.y)
+		q["n"].scale = Vector3(0.09 + 0.05 * sin(q["t"] * 40.0), 1.0, maxf(v.length(), 0.1))
+	for k in range(_glows.size() - 1, -1, -1):
+		var z := _glows[k]
+		z["t"] -= d
+		if z["t"] <= 0.0:
+			_glows.remove_at(k)
+			continue
+		var n := 5 if z["edge"] else 1
+		if not z["edge"] and randf() > 0.45:
+			continue
+		var rad: float = z["r"]
+		if z["edge"]:
+			rad = lerpf(z["r1"], z["r"], float(z["t"]) / float(z["l"]))
+		for j in n:
+			var q: Vector2 = z["p"] + Vector2.from_angle(randf() * TAU) * (rad if z["edge"] else rad * sqrt(randf()))
+			puffs(Vector3(q.x, 0.2, q.y), 1, z["c"], 1.1, 0.42 if z["edge"] else 0.2, true)
 
 func word(p: Vector2, text: String, col: Color) -> void:
 	number(p, 0, true)
@@ -127,9 +225,40 @@ func zap(a: Vector2, b: Vector2) -> void:
 		var q := a.lerp(b, float(k) / n)
 		puffs(Vector3(q.x + randf_range(-0.2, 0.2), 0.9, q.y + randf_range(-0.2, 0.2)), 1, Color("8fe3ff"), 0.4, 0.16, true)
 
+## Rastro do golpe no chão: acompanha quem bate e corre junto com a lâmina.
+func slash(who: Node3D, r: float, dir: Vector2, col: Color, time: float, turn: float, all_round: bool) -> void:
+	ring(Vector2(who.position.x, who.position.z), r, col, 8, time)
+	var g := _rings[-1]
+	g["who"] = who
+	g["m"].set_shader_parameter("ang0", dir.angle())
+	g["m"].set_shader_parameter("turn", turn)
+	g["m"].set_shader_parameter("lead0", -3.0 if all_round else -2.0)   # começo e fim iguais aos da lâmina (Raccoon.SWINGS)
+	g["m"].set_shader_parameter("lead1", 5.6 if all_round else 1.75)
+
+## Onda da Cruz Magna: nasce no Paladino e anda com ele.
+func cross(who: Node3D, r: float, col: Color) -> void:
+	ring(Vector2(who.position.x, who.position.z), r, col, 9, 0.55)
+	_rings[-1]["who"] = who
+
 func arc(p: Vector2, r: float, dir: Vector2, col: Color) -> void:
 	ring(p, r, col, 6, 0.24)
 	_rings[-1]["m"].set_shader_parameter("ang0", dir.angle())
+
+## Meteoro: nasce no alto, atrás do alvo, e acelera até o chão. O estouro vem por outro aviso.
+func meteor(p: Vector2, r: float, time: float) -> void:
+	var mi := MB.inst(Models.meteor(), MB.toon(0.05), true)
+	var to := Vector3(p.x, 0.4, p.y)
+	var from := to + Vector3(-5.5, 8.5, -2.0)
+	mi.position = from
+	add_child(mi)
+	mi.look_at(to, Vector3.UP, true)
+	mi.scale = Vector3.ONE * r * 0.34
+	var tw := mi.create_tween()
+	tw.tween_method(func(k: float) -> void:
+		mi.position = from.lerp(to, k)
+		puffs(mi.position, 3, Color("ff8a2e"), 2.6, 0.75, true)
+		puffs(mi.position, 1, Color("4a3a44"), 1.6, 0.6), 0.0, 1.0, time).set_ease(Tween.EASE_IN).set_trans(Tween.TRANS_SINE)
+	tw.tween_callback(mi.queue_free)
 
 ## Coluna de luz que afina e some.
 func pillar(p: Vector2, r: float, col: Color) -> void:
