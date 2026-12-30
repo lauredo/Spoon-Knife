@@ -35,6 +35,7 @@ var day := 1
 var night := false
 var map := "parque"
 var seed_n := 0
+var bosses: Array = []          # um por noite
 var boss: Boss
 var boss_kind := 0              # em todos: quem é o chefe da noite
 var early := false              # chamaram o chefe pelo gongo
@@ -101,6 +102,7 @@ var _bot_s := 0.0
 func setup(seed_value: int, map_id := "parque") -> void:
 	map = map_id
 	seed_n = seed_value
+	bosses = Data.nights(map, seed_n)
 	me = Net.me()
 	combat = Combat.new(self)
 	boss = Boss.new(self)
@@ -114,9 +116,11 @@ func setup(seed_value: int, map_id := "parque") -> void:
 	add_child(fx)
 	_fog = Fog.new()
 	add_child(_fog)
-	var kinds: Array = Data.MAPS[map]["mobs"] + Data.MAPS[map]["bosses"] + Data.MAPS[map]["champs"]
+	var kinds: Array = Data.MAPS[map]["mobs"] + bosses + Data.MAPS[map]["champs"]
 	if Data.M_RAT in kinds and not Data.RAT in kinds:
 		kinds.append(Data.RAT)
+	if Data.B_DOG in kinds and not Data.DOG in kinds:
+		kinds.append(Data.DOG)   # a matilha dele
 	if Data.B_RAT in kinds:
 		kinds.append(Data.HOLE)
 	if Data.B_KNIFE in kinds:
@@ -300,7 +304,7 @@ func _nightfall() -> void:
 
 ## Todo fim de dia tem um chefe. Ele vem sozinho, ou na hora em que baterem o gongo.
 func _call_boss() -> void:
-	var kind: int = Data.MAPS[map]["bosses"][day - 1]
+	var kind := tonight()
 	var at := zone_c   # chega no meio do círculo, do lado mais longe da turma
 	var far := -1.0
 	for k in 12:
@@ -441,7 +445,7 @@ func fog_note() -> Array:
 
 ## Quem é o chefe de hoje.
 func tonight() -> int:
-	return Data.MAPS[map]["bosses"][clampi(day, 1, Data.DAYS) - 1]
+	return bosses[clampi(day, 1, Data.DAYS) - 1]
 
 # ── Por onde entrar ─────────────────────────────────────────────────────────
 
@@ -1146,7 +1150,7 @@ func _damage(e: Ent, amount: float, by: PState, knock: Vector2, direct := true) 
 		champ.took(amount)
 	if direct and by != null:
 		if by.lv("sangue") > 0 and not by.downed:
-			by.hp = minf(by.max_hp, by.hp + minf(amount * 0.015 * by.lv("sangue"), 6.0))
+			by.drink(minf(amount * 0.015 * by.lv("sangue"), 6.0))
 		if not e.dead and randf() < 0.25 * by.lv("eco"):
 			_damage(e, amount * 0.7, by, Vector2.ZERO, false)
 	if direct and by != null and randf() < 0.10 * by.it("pilha"):
@@ -1167,7 +1171,7 @@ func _kill(e: Ent, by: PState) -> void:
 	if by != null:
 		by.kills += 1
 		if not by.downed:
-			by.hp = minf(by.max_hp, by.hp + 2.0 * by.it("dentadura"))
+			by.drink(2.0 * by.it("dentadura"))
 	if e == _boss:
 		_boss_down(e.pos)
 		return
@@ -1304,12 +1308,17 @@ func _roll(s: PState, team := true) -> Array:
 	var w: Array[float] = []
 	for id: String in Data.UPS:
 		var u: Dictionary = Data.UPS[id]
-		if s.lv(id) >= int(u["max"]) or (u["kind"] == "turma" and not team) or u["kind"] == "trofeu":
+		if not s.fits(id) or (u["kind"] == "turma" and not team) or u["kind"] == "trofeu":
 			continue
 		if (id == "abraco" and states.size() < 2) or (id == "pizza" and not hurt):
 			continue
 		pool.append(id)
 		w.append(1.7 if u["kind"] == "arma" else (0.7 if u["kind"] == "turma" else 1.0))
+	if team and s.full("seu"):   # sem lugar para novidade: as armas entram no sorteio, uma por vez
+		var arms: Array = _other_weapons(s)
+		if not arms.is_empty():
+			pool.append(arms.pick_random())
+			w.append(1.0)
 	var out: Array = []
 	while out.size() < 3 and not pool.is_empty():
 		var sum := 0.0
@@ -1323,17 +1332,18 @@ func _roll(s: PState, team := true) -> Array:
 		out.append(pool[k])
 		pool.remove_at(k)
 		w.remove_at(k)
-	return out
+	return out if not out.is_empty() else ["pizza"]
+
+## As armas da classe que não estão na mão.
+func _other_weapons(s: PState) -> Array:
+	return range(1, Data.WEAPONS[s.cls].size() + 1).filter(func(k: int) -> bool: return s.lv("w") != k).map(func(k: int) -> String: return "w%d" % k)
 
 ## Duas armas que você não tem e sempre um atributo: trocar de arma nunca é obrigatório.
 func _roll_weapon(s: PState) -> Array:
-	var out: Array = []
-	for k in Data.WEAPONS[s.cls].size():
-		if s.lv("w") != k + 1:
-			out.append("w%d" % (k + 1))
+	var out := _other_weapons(s)
 	out.shuffle()
 	out = out.slice(0, 2)
-	var mine: Array = Data.UPS.keys().filter(func(id: String) -> bool: return Data.UPS[id]["kind"] == "seu" and s.lv(id) < int(Data.UPS[id]["max"]))
+	var mine: Array = Data.UPS.keys().filter(func(id: String) -> bool: return Data.UPS[id]["kind"] == "seu" and s.fits(id))
 	if not mine.is_empty():
 		out.append(mine.pick_random())
 	elif s.lv("arma") < 6:
@@ -1344,11 +1354,12 @@ func _roll_weapon(s: PState) -> Array:
 			out.append(any[0])
 	return out
 
-## Três troféus de mini chefe, dos que ainda cabem.
+## Três troféus de mini chefe, dos que ainda cabem. Faltou troféu, completa com cartas comuns.
 func _roll_trophy(s: PState) -> Array:
-	var out: Array = Data.UPS.keys().filter(func(id: String) -> bool: return Data.UPS[id]["kind"] == "trofeu" and s.lv(id) < int(Data.UPS[id]["max"]))
+	var out: Array = Data.UPS.keys().filter(func(id: String) -> bool: return Data.UPS[id]["kind"] == "trofeu" and s.fits(id))
 	out.shuffle()
-	return out.slice(0, 3) if not out.is_empty() else _roll(s)
+	out = out.slice(0, 3)
+	return out if out.size() == 3 else (out + _roll(s)).slice(0, 3)
 
 func _offer_cards(why: String, what: String) -> void:
 	_choosing = true
@@ -2168,15 +2179,24 @@ func _move_me(d: float) -> void:
 	var s: PState = states.get(me)
 	if s == null:
 		return
-	var tc: Touch = hud.touch if not _pad else null
-	var dir := tc.dir if tc != null else Input.get_vector("left", "right", "up", "down")
-	var want_dash := tc.take_dash() if tc != null else Input.is_action_just_pressed("dash")
-	if Input.is_action_just_pressed("use"):
+	var tc: Touch = hud.touch if not Pad.on else null
+	var shut := Pad.on and hud.busy()   # em rede o jogo segue com a pausa aberta: ali o controle mexe na tela
+	var dir := Input.get_vector("left", "right", "up", "down")
+	var want_dash := Input.is_action_just_pressed("dash")
+	if tc != null:   # o teclado continua valendo junto com os dedos
+		want_dash = tc.take_dash() or want_dash
+		if tc.dir != Vector2.ZERO:
+			dir = tc.dir
+	if shut:
+		dir = Vector2.ZERO
+	if shut or (Pad.on and Pad.spent()):
+		want_dash = false
+	if Input.is_action_just_pressed("use") and not shut:
 		use()
-	if Input.is_action_just_pressed("stance"):
+	if Input.is_action_just_pressed("stance") and not shut:
 		swap_stance()
 	for k in 3:
-		if Input.is_action_just_pressed("skill%d" % k):
+		if Input.is_action_just_pressed("skill%d" % k) and not shut:
 			_press_skill(k, s)
 	s.aim = tc.aim(s) if tc != null else _aim(s)
 	var click := Input.is_action_pressed("attack") and not hud.busy()
@@ -2373,7 +2393,7 @@ func _process(d: float) -> void:
 		_bot_pick -= d
 		if _bot_pick <= 0.0:
 			_bot_pick = 99.0
-			hud.choose(randi() % 3)
+			hud.choose(randi() % maxi(1, hud._ids.size()))
 	for id: int in racs:
 		var s: PState = states[id]
 		var r: Raccoon = racs[id]
@@ -2583,9 +2603,9 @@ func _draw_drops(d: float) -> void:
 # ── Classes: mira, pedido de skill e o que aparece na tela ──────────────────
 
 func _aim(s: PState) -> Vector2:
-	if _pad:
-		var st := Vector2(Input.get_joy_axis(0, JOY_AXIS_RIGHT_X), Input.get_joy_axis(0, JOY_AXIS_RIGHT_Y))
-		return s.pos + (st * 11.0 if st.length() > 0.3 else s.face * 7.0)
+	if Pad.on:   # analógico direito mira na mão; solto, mira sozinho
+		var st := _right_stick()
+		return s.pos + st * 11.0 if st != Vector2.ZERO else auto_aim(s)
 	var m := get_viewport().get_mouse_position()
 	var o := cam.project_ray_origin(m)
 	var v := cam.project_ray_normal(m)
@@ -2594,19 +2614,47 @@ func _aim(s: PState) -> Vector2:
 	var p := o + v * (-o.y / v.y)
 	return Vector2(p.x, p.z)
 
-var _pad := false
-func _input(e: InputEvent) -> void:
-	if e is InputEventScreenTouch:
-		_pad = false
-	elif e is InputEventJoypadButton or (e is InputEventJoypadMotion and absf(e.axis_value) > 0.3):
-		_pad = true
-	elif e is InputEventMouseButton or e is InputEventKey or (e is InputEventMouseMotion and e.relative.length() > 2.0):
-		_pad = false
+func _right_stick() -> Vector2:
+	var st := Vector2(Input.get_joy_axis(Pad.dev, JOY_AXIS_RIGHT_X), Input.get_joy_axis(Pad.dev, JOY_AXIS_RIGHT_Y))
+	return st if st.length() > 0.3 else Vector2.ZERO
+
+var _prey: Ent = null
+
+func auto_aim(s: PState) -> Vector2:
+	var e := _near_foe(s, 6.0 if s.cls == "paladino" else 14.0)
+	return e.pos if e != null else s.pos + s.face * 7.0
+
+## Mira sozinha, no toque e no controle: a skill vai em quem estiver mais perto, a cura em quem estiver pior.
+func auto_pick(s: PState, k: int) -> Vector2:
+	if s.cls + str(s.slot(k)) == "paladino4":   # cura quem estiver pior, você ou um amigo
+		var worst := s
+		for o in alive():
+			if o.pos.distance_to(s.pos) < 13.5 and o.hp / o.max_hp < worst.hp / worst.max_hp:
+				worst = o
+		return worst.pos
+	var e := _near_foe(s, 13.0)
+	return e.pos if e != null else s.pos + s.face * 7.0
+
+## O mais perto, com preferência por quem já está brigando. Só troca de alvo se outro estiver bem mais perto.
+func _near_foe(s: PState, far: float) -> Ent:
+	var best: Ent = null
+	var bd := far
+	for e in foes:
+		if e.dead or e.gone or e.away:
+			continue
+		var q := e.pos.distance_to(s.pos) - e.r + (3.0 if e.mode == IDLE else 0.0) - (1.5 if e == _prey else 0.0)
+		if q < bd:
+			bd = q
+			best = e
+	_prey = best
+	return best
 
 func skill(k: int, aim: Vector2) -> void:
 	var s: PState = states[me]
 	if not s.can(k) or (s.cls + str(s.slot(k)) == "paladino4" and combat.heal_target(s, aim) == null):
 		hud.deny(k)
+		if s.short_of_life(k):
+			fx.word(s.pos, "Pouca vida!", Color("ff8f80"))
 		return
 	_skill.rpc_id(1, k, aim)
 
@@ -2678,8 +2726,7 @@ func _on_act(id: int, what: String, v: Vector2, r: float) -> void:
 			for o: Vector2 in [Vector2(0, -0.76), Vector2(-0.5, -0.3), Vector2(0.5, -0.3), Vector2(0, 0.76)]:   # colunas nas pontas da cruz
 				fx.pillar(p + o * r, 0.32 + 0.12 * n, Color("ffe58a"))
 			fx.puffs(Vector3(p.x, 0.4, p.y), 10 + 6 * n, Color("ffe58a"), 5.0 + 3.0 * n, 0.26, true)
-			if s.el() != "sede":
-				fx.word(p, "-%d" % roundi(s.max_hp * Combat.CROSS_LIFE), Color("ff8f80"))
+			fx.word(p, "-%d" % roundi(s.max_hp * Data.CROSS_LIFE), Color("ff8f80"))
 			_shake = maxf(_shake, (0.24 + 0.12 * n) * (1.0 if id == me else 0.5))
 			Sfx.play("explode", -12.0 + 2.0 * n + loud, 1.75 - 0.25 * n)
 		"flecha":
@@ -2819,8 +2866,8 @@ func _press_skill(k: int, s: PState) -> void:
 		skill(k, s.aim)
 	elif not s.can(k):
 		hud.deny(k)
-	elif _pad:
-		skill(k, s.aim)
+	elif Pad.on:
+		skill(k, s.aim if _right_stick() != Vector2.ZERO else auto_pick(s, k))
 	else:
 		aiming = k
 		Sfx.play("click", -10.0, 1.3)

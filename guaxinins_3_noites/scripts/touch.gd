@@ -20,7 +20,6 @@ var _off := Vector2.ZERO     # mira na mão, em metros a partir do guaxinim
 var _hold: Dictionary = {}   # dedo -> {what, from, at, far}
 var _use := ""
 var _icon: Ui.Icon
-var _prey: Ent = null
 
 func _ready() -> void:
 	set_anchors_and_offsets_preset(Control.PRESET_FULL_RECT)
@@ -135,7 +134,7 @@ func _up(n: int, canceled: bool) -> void:
 			_off = Vector2.ZERO
 			if canceled or back or hud.busy():
 				return
-			game.skill(k, to if h["far"] else _pick(s, k))
+			game.skill(k, to if h["far"] else game.auto_pick(s, k))
 
 ## Tudo solto: abriu um painel, o jogo parou ou o aplicativo saiu da frente.
 func drop() -> void:
@@ -155,32 +154,7 @@ func take_dash() -> bool:
 func aim(s: PState) -> Vector2:
 	if _off != Vector2.ZERO:
 		return s.pos + _off
-	var e := _target(s, 6.0 if s.cls == "paladino" else 14.0)
-	return e.pos if e != null else s.pos + s.face * 7.0
-
-func _pick(s: PState, k: int) -> Vector2:
-	if s.cls + str(s.slot(k)) == "paladino4":   # cura quem estiver pior, você ou um amigo
-		var worst := s
-		for o in game.alive():
-			if o.pos.distance_to(s.pos) < 13.5 and o.hp / o.max_hp < worst.hp / worst.max_hp:
-				worst = o
-		return worst.pos
-	var e := _target(s, 13.0)
-	return e.pos if e != null else s.pos + s.face * 7.0
-
-## O mais perto, com preferência por quem já está brigando. Só troca de alvo se outro estiver bem mais perto.
-func _target(s: PState, far: float) -> Ent:
-	var best: Ent = null
-	var bd := far
-	for e in game.foes:
-		if e.dead or e.gone or e.away:
-			continue
-		var q := e.pos.distance_to(s.pos) - e.r + (3.0 if e.mode == Game.IDLE else 0.0) - (1.5 if e == _prey else 0.0)
-		if q < bd:
-			bd = q
-			best = e
-	_prey = best
-	return best
+	return game.auto_aim(s)
 
 func _process(_d: float) -> void:
 	if not game.states.has(game.me):
@@ -191,7 +165,7 @@ func _process(_d: float) -> void:
 		if not stick:
 			drop()
 	visible = not hud.busy() and not game.over
-	_icon.visible = not game._pad
+	_icon.visible = not Pad.on
 	var id := hud.icon_id("w%d" % s.lv("w") if s.lv("w") > 0 else "arma", s.cls)
 	if _icon.id != id:
 		_icon.id = id
@@ -212,7 +186,7 @@ func _draw() -> void:
 	draw_arc(pp, 30, 0, TAU, 40, Color(1, 1, 1, 0.55), 2.5, true)
 	for x: float in [-7.0, 7.0]:
 		draw_rect(Rect2(pp + Vector2(x - 3.5, -11), Vector2(7, 22)), Color.WHITE)
-	if game._pad:
+	if Pad.on:
 		return
 	# alavanca
 	var base := _rest()

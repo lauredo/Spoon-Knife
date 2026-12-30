@@ -48,6 +48,7 @@ var cast_at := Vector2.ZERO
 var in_ley := false
 var aura_acc := 0.0
 var guard := 0.0
+var leech := 0.0                # quanto ainda dá para roubar de vida agora
 
 var might := 1.0
 var haste := 1.0
@@ -69,6 +70,30 @@ func weapon() -> Dictionary:
 func el() -> String:
 	return "" if lv("w") == 0 else Data.WEAPONS[cls][lv("w") - 1]["el"]
 
+## Quantos aprimoramentos ("seu") ou troféus ("trofeu") diferentes já tem.
+func filled(slot: String) -> int:
+	var n := 0
+	for id: String in ups:
+		n += int(Data.slot_of(id) == slot)
+	return n
+
+func full(slot: String) -> bool:
+	return filled(slot) >= (Data.MAX_TROPHIES if slot == "trofeu" else Data.MAX_TRAITS)
+
+## Ainda sobe de nível e, se for novidade, ainda tem lugar.
+func fits(id: String) -> bool:
+	if lv(id) >= int(Data.UPS[id]["max"]):
+		return false
+	var slot := Data.slot_of(id)
+	return slot == "" or lv(id) > 0 or not full(slot)
+
+## Vida roubada nos golpes: todas as fontes dividem o mesmo teto.
+func drink(v: float) -> void:
+	v = minf(minf(v, leech), max_hp - hp)
+	if v > 0.0 and not downed:
+		leech -= v
+		hp += v
+
 func it(item: String) -> int:
 	return int(items.get(item, 0))
 
@@ -82,8 +107,12 @@ func skills() -> Array:
 func slot(k: int) -> int:
 	return k + 3 * mode
 
+## A Cruz Magna se paga com vida: sem o bastante para as três ondas, ela não sai.
+func short_of_life(k: int) -> bool:
+	return cls == "paladino" and slot(k) == 5 and hp <= max_hp * Data.CROSS_LIFE * 3.0
+
 func can(k: int) -> bool:
-	return not downed and float(scd[slot(k)]) <= 0.0 and gauge >= float(skills()[k]["cost"])
+	return not downed and not short_of_life(k) and float(scd[slot(k)]) <= 0.0 and gauge >= float(skills()[k]["cost"])
 
 func on(b: String) -> bool:
 	return float(buff[b]) > 0.0

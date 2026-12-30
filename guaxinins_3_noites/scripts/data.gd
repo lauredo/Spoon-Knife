@@ -115,18 +115,29 @@ const RAID_DMG := 42.0
 ## O que cada fase pede, para a linha embaixo da vida.
 const RAID_TIP := ["Derrubem os tentáculos!", "Fiquem de olho: marca, onda e bote", "Última fase: enchente, poças e onda"]
 
-## mobs: pequeno, veloz (voa ou atira) e pesado. bosses: um por noite.
+## mobs: pequeno, veloz (voa ou atira) e pesado. final: o chefe da terceira noite; os das duas primeiras são sorteados (nights).
 const MAPS := {
-	"parque": {"nome": "Parque da Cidade", "desc": "Bosque, praça e ratos. O começo de tudo.", "nivel": 0, "champs": [M_RAT, M_BIRD, M_DOG], "mobs": [RAT, PIGEON, DOG], "heavy": 1.0, "bosses": [B_RAT, B_BIRD, B_DOG],
+	"parque": {"nome": "Parque da Cidade", "desc": "Bosque, praça e ratos. O começo de tudo.", "nivel": 0, "champs": [M_RAT, M_BIRD, M_DOG], "mobs": [RAT, PIGEON, DOG], "heavy": 1.0, "final": B_DOG,
 		"camps": "acampamentos", "heal": "A fonte", "win": "O PARQUE É DE VOCÊS!"},
-	"praia": {"nome": "Praia de Muriqui", "desc": "Mar de um lado, calçadão do outro. Siris e gaivotas.", "nivel": 1, "champs": [M_CRAB, M_GULL, M_DOG], "mobs": [CRAB, GULL, DOG], "heavy": 0.7, "bosses": [B_BIRD, B_DOG, B_CRAB],
+	"praia": {"nome": "Praia de Muriqui", "desc": "Mar de um lado, calçadão do outro. Siris e gaivotas.", "nivel": 1, "champs": [M_CRAB, M_GULL, M_DOG], "mobs": [CRAB, GULL, DOG], "heavy": 0.7, "final": B_CRAB,
 		"camps": "acampamentos", "heal": "O chuveirão", "win": "A PRAIA É DE VOCÊS!"},
-	"ferro": {"nome": "Ferro-Velho", "desc": "Labirinto de contêineres. Cuidado com a esquina.", "nivel": 2, "champs": [M_SCRAP, M_DOG, M_RAT], "mobs": [RAT, PIGEON, DOG], "heavy": 1.7, "bosses": [B_DOG, B_RAT, B_JUNK],
+	"ferro": {"nome": "Ferro-Velho", "desc": "Labirinto de contêineres. Cuidado com a esquina.", "nivel": 2, "champs": [M_SCRAP, M_DOG, M_RAT], "mobs": [RAT, PIGEON, DOG], "heavy": 1.7, "final": B_JUNK,
 		"camps": "acampamentos", "heal": "A geladeira do guindaste", "win": "O FERRO-VELHO É DE VOCÊS!"},
-	"largo": {"nome": "Largo de São Francisco", "desc": "Centro do Rio, de noite. Aqui eles têm faca e arma.", "nivel": 3, "champs": [M_KNIFE, M_GUN, M_BAT], "mobs": [KNIFE, GUN, BAT], "heavy": 0.8, "bosses": [B_KNIFE, B_GUN, B_BOSS],
+	"largo": {"nome": "Largo de São Francisco", "desc": "Centro do Rio, de noite. Aqui eles têm faca e arma.", "nivel": 3, "champs": [M_KNIFE, M_GUN, M_BAT], "mobs": [KNIFE, GUN, BAT], "heavy": 0.8, "final": B_BOSS,
 		"camps": "pontos", "heal": "A estátua", "win": "O LARGO É DE VOCÊS!"},
 }
+## Quem pode aparecer nas noites 1 e 2, em qualquer mapa. A Montanha de Sucata e o Dono do Largo ficam só para o final do mapa deles.
+const EARLY := [B_RAT, B_BIRD, B_DOG, B_CRAB, B_KNIFE, B_GUN]
 const MAP_IDS := ["parque", "praia", "ferro", "largo"]   # na ordem em que se liberam
+
+## Quantos aprimoramentos e troféus diferentes cabem numa partida. Cheio, só sobe o que já tem (ou troca de arma).
+const MAX_TRAITS := 5
+const MAX_TROPHIES := 3
+## Vida roubada nos golpes (Sanguessuga, Lâmina Sedenta, Dentadura): teto por segundo e o que dá para juntar, em parte da vida máxima.
+const LEECH := 0.04
+const LEECH_BANK := 0.08
+## Cruz Magna: parte da vida máxima que cada uma das três ondas cobra. Sem vida para pagar as três, ela não sai.
+const CROSS_LIFE := 0.10
 
 ## kind: arma | seu | turma | trofeu (só mini chefe dá)
 const UPS := {
@@ -150,7 +161,7 @@ const UPS := {
 	"couro": {"nome": "Couro Grosso", "icon": "O", "kind": "trofeu", "max": 2, "desc": "+60 de vida máxima e 10% menos dano recebido."},
 	"eco": {"nome": "Golpe Dobrado", "icon": "x2", "kind": "trofeu", "max": 2, "desc": "Cada golpe tem 25% de chance de bater de novo, com 70% da força."},
 	"carrasco": {"nome": "Caçador de Chefes", "icon": "X", "kind": "trofeu", "max": 2, "desc": "+40% de dano em chefes e mini chefes."},
-	"sangue": {"nome": "Sanguessuga", "icon": "S", "kind": "trofeu", "max": 2, "desc": "1,5% do dano que você causa vira vida."},
+	"sangue": {"nome": "Sanguessuga", "icon": "S", "kind": "trofeu", "max": 2, "desc": "1,5% do dano que você causa vira vida, até 4% da sua vida por segundo."},
 	"mestre": {"nome": "Mestre do Ofício", "icon": "*", "kind": "trofeu", "max": 2, "desc": "Q, R e F sobem um nível de uma vez."},
 	"ponteiro": {"nome": "Ponteiro Adiantado", "icon": "@", "kind": "trofeu", "max": 2, "desc": "Skills e esquiva recarregam 25% antes."},
 	"folego": {"nome": "Segundo Fôlego", "icon": "1", "kind": "trofeu", "max": 1, "desc": "Uma vez por dia, ao cair, você levanta na hora."},
@@ -179,7 +190,7 @@ const ITEMS := {
 	"bandaid": {"nome": "Band-Aid Limpo", "r": 0, "desc": "+0,3 de vida por segundo"},
 	"cacto": {"nome": "Cacto de Estimação", "r": 1, "desc": "quem te morde leva 25 de dano"},
 	"chuva": {"nome": "Guarda-chuva Virado", "r": 1, "desc": "10% de chance de anular um golpe"},
-	"dentadura": {"nome": "Dentadura", "r": 1, "desc": "cada abate cura 2 de vida"},
+	"dentadura": {"nome": "Dentadura", "r": 1, "desc": "cada abate cura 2 de vida, até o teto de roubo de vida"},
 	"pilha": {"nome": "Pilha Vazando", "r": 1, "desc": "10% de chance de choque em 3 inimigos"},
 	"patins": {"nome": "Patins sem Par", "r": 1, "desc": "esquiva recarrega 18% antes"},
 	"cofrinho": {"nome": "Cofrinho Rachado", "r": 1, "desc": "+15% de moedas para você"},
@@ -219,8 +230,8 @@ const CLASSES := {
 		],
 		"skills2": [
 			{"nome": "Martelo de Luz", "cost": 25, "cd": 1.5, "desc": "Lança na direção do mouse e atravessa todos. Perde 20% do dano a cada inimigo, até o mínimo de 20%.", "up": "+22 de dano."},
-			{"nome": "Toque de Luz", "cost": 30, "cd": 4.0, "desc": "Cura você, ou o amigo que estiver debaixo do mouse.", "up": "Cura +16."},
-			{"nome": "Cruz Magna", "cost": 60, "cd": 6.0, "desc": "Três ondas de luz em volta de você, cada uma maior. Quem está perto leva as três. Cada onda custa 6% da sua vida, mas nunca derruba você.", "up": "+30 de dano por onda."},
+			{"nome": "Toque de Luz", "cost": 30, "cd": 7.0, "desc": "Cura você, ou o amigo que estiver debaixo do mouse.", "up": "Cura +10."},
+			{"nome": "Cruz Magna", "cost": 60, "cd": 6.0, "desc": "Três ondas de luz em volta de você, cada uma maior. Quem está perto leva as três. Cada onda custa 10% da sua vida máxima. Com 30% ou menos, não dá para usar.", "up": "+18 de dano por onda."},
 		]},
 	"bardo": {
 		"nome": "Bardo", "papel": "Dano e apoio", "cor": Color("6fd884"), "hp": 100.0, "speed": 1.06, "guard": 0.0,
@@ -258,7 +269,7 @@ const WEAPONS := {
 	"paladino": [
 		{"nome": "Espada Solar", "el": "fogo", "cor": Color("ff8a2e"), "desc": "Os golpes incendeiam, e um a cada sequência solta uma onda de fogo.\nSkills: aura, Martelo e Cruz também queimam."},
 		{"nome": "Lâmina do Trovão", "el": "raio", "cor": Color("6fd6ff"), "desc": "Mais lenta, bate 35% mais forte, e o choque salta para 2 inimigos.\nSkills: Martelo e Cruz soltam raios."},
-		{"nome": "Lâmina Sedenta", "el": "sede", "cor": Color("ff4d6a"), "desc": "Cada inimigo cortado cura você.\nSkills: a Cruz Magna não custa vida e também cura."},
+		{"nome": "Lâmina Sedenta", "el": "sede", "cor": Color("ff4d6a"), "desc": "Cada inimigo cortado cura você, até 4% da sua vida por segundo.\nSkills: a Cruz Magna devolve parte da vida que cobra."},
 	],
 	"bardo": [
 		{"nome": "Arco Flamejante", "el": "fogo", "cor": Color("ff8a2e"), "desc": "Flechas em chamas: incendeiam e estouram no alvo.\nSkills: o Acorde Cortante deixa o chão pegando fogo."},
@@ -278,6 +289,24 @@ const WEAPONS := {
 }
 const CLASS_IDS := ["paladino", "bardo", "white", "black"]
 const SKILL_KEYS := ["Q", "R", "F"]
+
+## Em que limite a carta entra: "seu" (aprimoramentos), "trofeu" ou "" (classe, armas e a pizza não ocupam lugar).
+static func slot_of(id: String) -> String:
+	if not UPS.has(id) or id == "pizza" or UPS[id]["kind"] == "arma":
+		return ""
+	return "trofeu" if UPS[id]["kind"] == "trofeu" else "seu"
+
+## Os chefes das três noites. Sai da semente, então a sala inteira chega ao mesmo sorteio.
+static func nights(map: String, seed_value: int) -> Array:
+	var rng := RandomNumberGenerator.new()
+	rng.seed = hash("chefes %d" % seed_value)
+	var last: int = MAPS[map]["final"]
+	var pool: Array = EARLY.filter(func(k: int) -> bool: return k != last)
+	var out: Array = []
+	while out.size() < DAYS - 1:
+		out.append(pool.pop_at(rng.randi() % pool.size()))
+	out.append(last)
+	return out
 
 ## Texto de uma carta: as de classe dependem de quem está olhando.
 static func up_info(id: String, cls: String, lv := 0) -> Dictionary:

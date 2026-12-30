@@ -8,11 +8,13 @@ const SUN := Color("ffc53d")
 const LEAF := Color("6fd07a")
 static var _font: SystemFont
 static var touch := OS.has_feature("mobile") or "--toque" in OS.get_cmdline_user_args()
-const TAP := [["Mire e clique", "Arraste para mirar e solte"], ["Clique para", "Segure o ataque para"], ["na direção do mouse", "na direção da mira"], ["o amigo que estiver debaixo do mouse", "o amigo mais ferido por perto"],
+const TAP := [["WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   M mapa", "Ataque e skills: toque para mirar sozinho, arraste para mirar você"], ["   ·   C trocar postura", ""], ["Mire e clique", "Arraste para mirar e solte"], ["Clique para", "Segure o ataque para"], ["na direção do mouse", "na direção da mira"], ["o amigo que estiver debaixo do mouse", "o amigo mais ferido por perto"],
 	["perto do mouse", "perto da mira"], ["no mouse", "na mira"], ["Clique num número ou aperte 1 a 8", "Toque num número"], ["M fecha. O jogo não para!", "Toque para fechar. O jogo não para!"], ["[E] ", ""], ["Clique ou aperte 1, 2, 3", "Toque numa carta"], ["Troca de postura com C", "Troca de postura"], ["[Q] ", ""], ["[R] ", ""], ["[F] ", ""]]
 
 ## No celular, os textos falam de dedo e não de mouse.
 static func say(t: String) -> String:
+	if Pad.on:
+		return Pad.say(t)
 	if touch:
 		for q: Array in TAP:
 			t = t.replace(q[0], q[1])
@@ -63,9 +65,18 @@ static func box(bg: Color, radius := 14, border := 0, bc := Color.WHITE, pad := 
 	s.anti_aliasing_size = 0.6
 	return s
 
+## Texto que fala de tecla: troca sozinho quando a pessoa pega ou larga o controle.
+static func speak(l: Label, t: String) -> void:
+	l.text = say(t)
+	if Pad.talks(t):
+		l.set_meta("fala", t)
+		l.add_to_group("fala")
+	elif l.is_in_group("fala"):
+		l.remove_from_group("fala")
+
 static func label(text: String, size := 18, col := PAPER, outline := 0) -> Label:
 	var l := Label.new()
-	l.text = say(text)
+	speak(l, text)
 	l.add_theme_font_size_override("font_size", size + 3 if touch and size < 19 else size)
 	l.add_theme_color_override("font_color", col)
 	if outline > 0:

@@ -12,7 +12,7 @@ signal closed(reason: String)
 
 const PORT := 24817
 const MAX_PLAYERS := 4
-const VERSION := 6   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
+const VERSION := 7   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
 
 var players: Dictionary = {}   # id -> {name, color, meta}
 var map := "parque"            # escolha do anfitrião ("" = sortear)
@@ -22,6 +22,7 @@ var bot := false               # --bot: joga sozinho (testes)
 var bot_gong := false          # --gongo: o robô também chama o chefe
 var _loaded: Dictionary = {}
 var _wait := 0.0
+var _first := -1               # chefe da primeira noite na última partida
 var _linking := 0.0           # esperando o anfitrião responder
 
 func _ready() -> void:
@@ -184,7 +185,12 @@ func start_run() -> void:
 	if multiplayer.is_server():
 		_loaded.clear()
 		_wait = 30.0
-		_start.rpc(randi() % 1000000, map if map != "" else Meta.open_maps().pick_random())
+		var where: String = map if map != "" else Meta.open_maps().pick_random()
+		var n := randi() % 1000000
+		while Data.nights(where, n)[0] == _first:   # a partida seguinte nunca abre com o mesmo chefe
+			n = randi() % 1000000
+		_first = Data.nights(where, n)[0]
+		_start.rpc(n, where)
 
 ## Só o anfitrião escolhe o mapa; a sala inteira vê.
 func choose_map(id: String) -> void:

@@ -17,12 +17,15 @@ sobrevivência de `../godot_game`, que fica guardado e intacto.
 Abrem em ordem: vencer um libera o próximo (`Meta.stage`). O anfitrião escolhe entre os que já abriu, ou sorteia. Cada mapa é 15%
 mais duro que o anterior e paga mais tampinhas. São quadrados, com 216 m de lado. Cada partida tem uma semente nova; mapa e semente aparecem no menu de pausa.
 
-| Mapa | O que muda | Inimigos | Chefes (noites 1, 2, 3) |
+| Mapa | O que muda | Inimigos | Chefe final (noite 3) |
 |---|---|---|---|
-| Parque da Cidade | bosque, trilhas, fonte | rato, pombo, cão | Rei dos Ratos, Pombo-Imperador, Alfa |
-| Praia de Muriqui | mar de verdade, calçadão, quiosques | siri, gaivota, cão | Pombo-Imperador, Alfa, Siri-Rei |
-| Ferro-Velho | corredores de contêiner e carro empilhado | rato, pombo, mais cães | Alfa, Rei dos Ratos, Montanha de Sucata |
-| Largo de São Francisco | praça, igreja, IFCS e ruas do Centro do Rio | faca, pistoleiro, taco | Navalha, Dois Canos, Dono do Largo |
+| Parque da Cidade | bosque, trilhas, fonte | rato, pombo, cão | Alfa |
+| Praia de Muriqui | mar de verdade, calçadão, quiosques | siri, gaivota, cão | Siri-Rei |
+| Ferro-Velho | corredores de contêiner e carro empilhado | rato, pombo, mais cães | Montanha de Sucata |
+| Largo de São Francisco | praça, igreja, IFCS e ruas do Centro do Rio | faca, pistoleiro, taco | Dono do Largo |
+
+Os chefes das **noites 1 e 2 são sorteados** a cada partida, sem repetir, em qualquer mapa (`EARLY` e `nights` em `data.gd`): Rei dos Ratos,
+Pombo-Imperador, Alfa, Siri-Rei, Navalha e Dois Canos. O final do mapa fica fora do sorteio, e a partida seguinte nunca abre com o mesmo chefe.
 
 O Largo é uma homenagem, fora de escala: a praça é fixa, as ruas em volta mudam. Prédio, carro e contêiner seguram corpo
 e tiro. O pistoleiro mostra a linha vermelha antes de atirar. Os sujeitos usam máscara de pano colorida: sem rosto de ninguém.
@@ -45,7 +48,7 @@ turma pula uma fase, e fora da brecha dano alto demais bate no RESISTIU (`taken`
 
 ## Celular (Android)
 Alavanca à esquerda; ataque, skills e esquiva à direita. Tocar mira sozinho em quem estiver mais perto; arrastar mira na mão, e
-voltar ao centro cancela. Toque no minimapa para abrir o mapa. Controle bluetooth também funciona, com os botões do PC.
+voltar ao centro cancela. Toque no minimapa para abrir o mapa. Controle bluetooth usa os mesmos botões do PC (testado só com controle simulado).
 Três níveis de imagem (Ajustes ou pausa); se ficar abaixo de 27 quadros por segundo, desce um sozinho. Sem Steam no celular não há
 código de sala: só sozinho ou na mesma rede, pelo endereço. O GitHub gera o APK e o abre num Android virtual (`.github/teste_android.sh`).
 A assinatura do APK fica no rascunho de release `chave-android`: apagar esse rascunho impede as atualizações por cima.
@@ -64,6 +67,12 @@ Dão um **troféu** (cartas que só eles e os chefes dão: Fúria, Eco, Carrasco
 ## Equilíbrio (medido com o robô, sozinho)
 Primeiro chefe sem carta: ninguém vence. Com 7 cartas, o normal de um dia: Paladino e Bardo em 100 a 120 s, White Mage em cerca de 170 s.
 O robô de Black Mage ainda perde. Ao mexer em dano, medir de novo. Números em `BOSS_HP`, `BOSS_DMG`, `FOG` e `FOG_BOSS` (data.gd).
+
+## Limite de aprimoramentos
+Cabem **5 aprimoramentos** e **3 troféus** diferentes por partida (`MAX_TRAITS` e `MAX_TROPHIES`). Com os 5 lugares cheios, as cartas só
+melhoram o que você já tem, a classe (arma, Q, R, F) ou oferecem outra arma. Classe, armas e Pizza Dividida não ocupam lugar.
+Sanguessuga, Lâmina Sedenta e Dentadura dividem um teto de cura: 4% da vida máxima por segundo (`LEECH`). Meta: ninguém vence o chefe
+da terceira noite parado, só apertando skill, nem com todas as cartas de cura.
 
 ## Armas
 Cada classe tem três, em `data.gd` (WEAPONS): mudam o ataque **e** as skills. Ex.: Arco Flamejante põe fogo nas flechas e
@@ -85,8 +94,8 @@ analógico direito mira. O Black Mage conjura parado: andar interrompe, e pancad
 O Paladino troca de postura com **C** (cima no direcional do controle). Sozinho, começa no ataque; em grupo, na defesa. A Fé é a
 mesma nas duas, cada postura tem suas recargas, e uma carta de Q, R ou F melhora a skill das duas. No ataque ele bate em sequência
 de três (o terceiro gira), anda 7% mais rápido, perde a aura e metade da resistência. O Martelo perde 20% do dano por inimigo,
-até o mínimo de 20%. A Cruz Magna solta três ondas em volta dele, cada vez maiores, e cada uma cobra 6% da vida máxima
-(`CROSS_R` e `CROSS_LIFE`). O dano da espada sai quando a lâmina passa, não no clique (`SWING_HIT` em `combat.gd`, poses em `raccoon.gd`).
+até o mínimo de 20%. A Cruz Magna solta três ondas em volta dele, cada vez maiores, e cada uma cobra 10% da vida máxima,
+com qualquer arma; com 30% de vida ou menos ela não sai (`CROSS_R` e `CROSS_LIFE`). O dano da espada sai quando a lâmina passa, não no clique (`SWING_HIT` em `combat.gd`, poses em `raccoon.gd`).
 Textos, custos e recargas em `data.gd` (CLASSES); efeitos em `combat.gd`.
 
 ## Regras de projeto
@@ -100,7 +109,11 @@ Textos, custos e recargas em `data.gd` (CLASSES); efeitos em `combat.gd`.
 - Tema: só guaxinins, em mapas variados.
 
 ## Controles
-WASD andar · Espaço esquivar · Q, R, F skills (ou botões do mouse) · C postura do Paladino · E usar · 1/2/3 escolher carta · Esc menu. Controle: analógico, A esquiva, X usa, LB, RB e Y skills.
+WASD andar · Espaço esquivar · Q, R, F skills (ou botões do mouse) · C postura do Paladino · E usar · 1/2/3 escolher carta · Esc menu. 
+
+Controle: analógico esquerdo anda, RT ataca, LB, RB e Y skills, A ou B esquiva, X usa, cima troca a postura, View abre o mapa, Start pausa.
+O analógico direito mira; solto, a mira vai sozinha em quem estiver mais perto. Nas telas, direcional ou analógico escolhe, A aperta e B volta.
+Digitar nome ou código da sala ainda pede teclado (ou o da tela, no celular).
 
 ## Online
 **Com a Steam aberta:** quem cria a sala recebe um código de 5 letras; os outros digitam e entram. A Steam
@@ -131,6 +144,7 @@ Plugin da Steam: GodotSteam GDExtension 4.24 (MIT), só a parte de Windows, em `
 | `map_largo.gd`, `map_praia.gd`, `map_ferro.gd` | O que cada mapa tem de próprio |
 | `boss.gd`, `champ.gd` | Golpes e truques dos chefes; mini chefes |
 | `chart.gd`, `fog.gd` | Minimapa, mapa inteiro e o desenho da névoa |
+| `pad.gd` | Controle: navegação nas telas, destaque do item e nomes dos botões. Texto que cita tecla passa por `Ui.speak` e troca sozinho |
 | `touch.gd` | Controles de toque; `Ui.touch` liga as telas de celular. No PC, `--toque` mostra os botões |
 | `foes.gd`, `props.gd` | Inimigos (partes com junta, animadas em `anim.gdshaderinc`) e peças dos mapas |
 | `models.gd`, `mb.gd`, `raccoon.gd` | Modelos feitos por código |

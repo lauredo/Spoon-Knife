@@ -14,7 +14,6 @@ var crosses: Array[Dictionary] = []   # Cruz Magna em andamento: {by, n, t, dmg}
 var meteors: Array[Dictionary] = []   # caindo: {by, p, r, t, dmg}
 const CROSS_R := [2.6, 4.3, 6.2]   # raio de cada onda
 const CROSS_WAIT := 0.42
-const CROSS_LIFE := 0.06           # parte da vida máxima que cada onda cobra
 var pools: Array[Dictionary] = []     # chão em chamas, gelado ou florido: {by, p, r, t, tick, kind, dps}
 var storms: Array[Dictionary] = []    # relâmpagos do Meteoro da Tempestade: {by, p, r, n, t, dmg}
 var _zaps := 0                        # saltos de raio que ainda cabem neste instante
@@ -38,6 +37,7 @@ func tick(d: float) -> void:
 	_tick_pools(d)
 	_tick_storms(d)
 	for s: PState in g.states.values():
+		s.leech = minf(s.leech + Data.LEECH * s.max_hp * d, Data.LEECH_BANK * s.max_hp)
 		for b: String in s.buff:
 			s.buff[b] = maxf(0.0, float(s.buff[b]) - d)
 		s.mode_cd -= d
@@ -223,7 +223,7 @@ func _blade(s: PState) -> void:
 			g._damage(e, dmg, s, v * (14.0 if spin else 9.0))
 			touch(s, e, dmg)
 	if s.el() == "sede" and n > 0:
-		s.hp = minf(s.max_hp, s.hp + mini(n, 4) * (1.0 + 0.012 * s.max_hp))
+		s.drink(mini(n, 4) * (1.0 + 0.012 * s.max_hp))
 	if s.el() == "fogo" and s.hit_n == (2 if s.mode == 1 else 1):   # o último golpe da sequência solta a onda
 		_shot(Data.WAVE, s, s.hit_dir * 16.0, dmg * 0.7, 0.62, 99)
 		g._ev([Game.EV_ACT, s.id, "onda", s.hit_dir, 0.0])
@@ -263,13 +263,11 @@ func _tick_crosses(d: float) -> void:
 			continue
 		var n: int = z["n"]
 		var r: float = CROSS_R[n] * s.area
-		var thirst := s.el() == "sede"
-		if not thirst:
-			s.hp = maxf(minf(s.hp, 1.0), s.hp - s.max_hp * CROSS_LIFE)   # o escudo não paga, e ela nunca derruba
+		s.hp = maxf(minf(s.hp, 1.0), s.hp - s.max_hp * Data.CROSS_LIFE)   # o escudo não paga, e ela nunca derruba
 		g._ev([Game.EV_ACT, s.id, "cruz", Vector2(n, 0), r])
 		var got := g._near(s.pos, r)
-		if thirst:
-			s.hp = minf(s.max_hp, s.hp + mini(got.size(), 6) * 0.012 * s.max_hp)
+		if s.el() == "sede":
+			s.drink(mini(got.size(), 6) * 0.012 * s.max_hp)
 		for e in got:
 			e.stun = maxf(e.stun, 0.35)
 			g._damage(e, z["dmg"], s, (e.pos - s.pos).normalized() * 3.0)
@@ -635,10 +633,10 @@ func use(s: PState, k: int, aim: Vector2) -> void:
 			var o := heal_target(s, aim)
 			ok = o != null
 			if ok:
-				o.hp = minf(o.max_hp, o.hp + 30.0 + 16.0 * lv + o.max_hp * 0.08)
+				o.hp = minf(o.max_hp, o.hp + 30.0 + 10.0 * lv + o.max_hp * 0.08)
 				g._ev([Game.EV_ACT, s.id, "toque", o.pos, 0.0])
 		"paladino5":
-			crosses.append({"by": s.id, "n": 0, "t": 0.16, "dmg": (70.0 + 30.0 * lv + 6.0 * (s.lv("arma") - 1)) * s.dmg_k()})
+			crosses.append({"by": s.id, "n": 0, "t": 0.16, "dmg": (45.0 + 18.0 * lv + 4.0 * (s.lv("arma") - 1)) * s.dmg_k()})
 			g._ev([Game.EV_ACT, s.id, "cruz_pose", Vector2.ZERO, 0.0])
 		"bardo0":
 			var dir := (aim - s.pos).normalized() if aim.distance_to(s.pos) > 0.3 else s.face

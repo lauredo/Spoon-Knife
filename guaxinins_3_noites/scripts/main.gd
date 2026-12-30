@@ -21,6 +21,8 @@ func _ready() -> void:
 	Net.started.connect(_start_game)
 	Net.back_to_lobby.connect(_leave_game.bind("sala"))
 	Net.closed.connect(_on_closed)
+	if Ui.touch and not OS.has_feature("mobile"):
+		Input.emulate_touch_from_mouse = true   # --toque no PC: o mouse é o dedo
 	_build_stage()
 	_open("menu")
 	_check_update()
@@ -37,24 +39,34 @@ func _keys() -> void:
 			InputMap.action_add_event(a, e)
 		if axis.has(a):
 			var m := InputEventJoypadMotion.new()
+			m.device = -1   # qualquer controle ligado, não só o primeiro
 			m.axis = axis[a][0]
 			m.axis_value = axis[a][1]
 			InputMap.action_add_event(a, m)
 	var j := InputEventJoypadButton.new()
+	j.device = -1
 	j.button_index = JOY_BUTTON_A
 	InputMap.action_add_event("dash", j)
+	var jb := InputEventJoypadButton.new()
+	jb.device = -1
+	jb.button_index = JOY_BUTTON_B
+	InputMap.action_add_event("dash", jb)
 	var x := InputEventJoypadButton.new()
+	x.device = -1
 	x.button_index = JOY_BUTTON_X
 	InputMap.action_add_event("use", x)
 	var dp := InputEventJoypadButton.new()
+	dp.device = -1
 	dp.button_index = JOY_BUTTON_DPAD_UP
 	InputMap.action_add_event("stance", dp)
 	var mp := InputEventJoypadButton.new()
+	mp.device = -1
 	mp.button_index = JOY_BUTTON_BACK
 	InputMap.action_add_event("map", mp)
 	var pads := [JOY_BUTTON_LEFT_SHOULDER, JOY_BUTTON_RIGHT_SHOULDER, JOY_BUTTON_Y]
 	for k in 3:
 		var p := InputEventJoypadButton.new()
+		p.device = -1
 		p.button_index = pads[k]
 		InputMap.action_add_event("skill%d" % k, p)
 	for q: Array in [["attack", MOUSE_BUTTON_LEFT], ["cancel", MOUSE_BUTTON_RIGHT]]:
@@ -63,6 +75,7 @@ func _keys() -> void:
 		mb.button_index = q[1]
 		InputMap.action_add_event(q[0], mb)
 	var rt := InputEventJoypadMotion.new()
+	rt.device = -1
 	rt.axis = JOY_AXIS_TRIGGER_RIGHT
 	rt.axis_value = 1.0
 	InputMap.action_add_event("attack", rt)
@@ -82,6 +95,13 @@ func _build_stage() -> void:
 	_cam.make_current()
 	_ui = CanvasLayer.new()
 	add_child(_ui)
+	var pad := Pad.new()
+	pad.screen = func() -> Control: return _game.hud.pad_screen() if _game != null and _game.hud != null else (_root if _game == null else null)
+	pad.back = _pad_back
+	pad.start = func() -> void:
+		if _game != null and _game.hud != null:
+			_game.hud.pad_start()
+	add_child(pad)
 
 func _process(d: float) -> void:
 	if _stage == null or not _stage.visible:
@@ -103,6 +123,15 @@ func _process(d: float) -> void:
 
 # ── Páginas ─────────────────────────────────────────────────────────────────
 
+## B nas páginas de dentro volta ao menu. Na sala não faz nada: sair dela sem querer derrubaria a turma.
+func _pad_back() -> bool:
+	if _game != null:
+		return _game.hud != null and _game.hud.pad_back()
+	if _page in ["toca", "creditos", "ajustes"]:
+		_open("menu")
+	return true
+
+var _root: Control
 var _tab := 0   # postura mostrada na ficha do Paladino
 
 func _open(page: String) -> void:
@@ -112,6 +141,8 @@ func _open(page: String) -> void:
 	var root := Control.new()
 	root.theme = Ui.theme()
 	root.set_anchors_preset(Control.PRESET_FULL_RECT)
+	root.set_meta("pagina", page)
+	_root = root
 	_ui.add_child(root)
 	var t1 := Ui.label("GUAXININS", 84, Ui.SUN, 26)
 	t1.position = Vector2(58, 34)
@@ -161,9 +192,11 @@ func _page_menu() -> void:
 		Meta.save())
 	_box.add_child(nm)
 	_box.add_child(_map_picker(true))
-	_box.add_child(Ui.button("Jogar sozinho", Ui.SUN, func() -> void:
+	var go := Ui.button("Jogar sozinho", Ui.SUN, func() -> void:
 		Net.solo()
-		Net.start_run(), 340))
+		Net.start_run(), 340)
+	go.set_meta("primeiro", true)
+	_box.add_child(go)
 	_box.add_child(Ui.button("Criar sala", Ui.LEAF, func() -> void:
 		var err := Net.host()
 		if err == "":
@@ -208,7 +241,9 @@ func _page_room() -> void:
 		_box.add_child(Ui.label("●  %s, %s%s" % [p["name"], Data.CLASSES[p["cls"]]["nome"], "  (anfitrião)" if id == 1 else ""], 22, Raccoon.COLORS[p["color"]].lightened(0.2), 8))
 	_box.add_child(_map_picker(multiplayer.is_server()))
 	if multiplayer.is_server():
-		_box.add_child(Ui.button("Começar!", Ui.SUN, Net.start_run, 340))
+		var go := Ui.button("Começar!", Ui.SUN, Net.start_run, 340)
+		go.set_meta("primeiro", true)
+		_box.add_child(go)
 		if Rooms.code != "":
 			_box.add_child(_code_card())
 		elif Net.online:

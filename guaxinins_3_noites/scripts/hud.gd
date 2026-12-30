@@ -29,6 +29,7 @@ var _boss: Control
 var _boss_l: Label
 var _boss_n: Label
 var _offer_t: Label
+var _room: Label
 var _boss_bar: ProgressBar
 var _boss_ticks: Array = []
 var _champ := -1          # mini chefe mostrado na barra
@@ -166,7 +167,6 @@ func _touch_layout() -> void:
 		sl.get_parent().remove_child(sl)
 		touch.add_child(sl)
 	_root.add_child(touch)
-	_hint.text = "Ataque e skills: toque para mirar sozinho, arraste para mirar você"
 	_put(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -178), Vector2(660, 24))
 	_put(_ups, Control.PRESET_CENTER_BOTTOM, Vector2(-250, -56), Vector2(500, 50))
 	_ups.alignment = BoxContainer.ALIGNMENT_CENTER
@@ -225,6 +225,9 @@ func _build_offer() -> void:
 	t.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(t)
 	_offer_t = t
+	_room = Ui.label("", 20, Ui.PAPER, 8)   # quantos lugares ainda tem
+	_room.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+	v.add_child(_room)
 	_cards = HBoxContainer.new()
 	_cards.alignment = BoxContainer.ALIGNMENT_CENTER
 	_cards.add_theme_constant_override("separation", 22)
@@ -248,9 +251,12 @@ func boss_note(t: String, open: bool) -> void:
 func show_offer(ids: Array, ups: Dictionary, why: String) -> void:
 	_ids = ids
 	_offer_t.text = why
+	var me: PState = game.states[game.me]
+	var room := "Aprimoramentos: %d de %d   ·   Troféus: %d de %d" % [me.filled("seu"), Data.MAX_TRAITS, me.filled("trofeu"), Data.MAX_TROPHIES]
+	_room.text = room if not me.full("seu") else room + "\nLugares cheios: agora você melhora o que já tem ou troca de arma."
 	for c in _cards.get_children():
 		c.queue_free()
-	_wait.text = Ui.say("Clique ou aperte 1, 2, 3")
+	Ui.speak(_wait, "Clique ou aperte 1, 2, 3")
 	for i in ids.size():
 		_cards.add_child(_card(i, ids[i], int(ups.get(ids[i], 0))))
 	_offer.visible = true
@@ -344,7 +350,7 @@ func gate_seen() -> void:
 	var out := PackedStringArray()
 	for s: PState in game.states.values():
 		out.append("%s: %s" % [s.name, World.SIDE_NAMES[s.gate] if s.gate >= 0 else "escolhendo..."])
-	_gate_who.text = "\n".join(out)
+	Ui.speak(_gate_who, "\n".join(out))
 
 func toggle_map() -> void:
 	if _big != null:
@@ -418,7 +424,7 @@ func choose(i: int) -> void:
 		_cards.get_child(k).modulate = Color.WHITE if k == i else Color(1, 1, 1, 0.25)
 		_cards.get_child(k).disabled = true
 	_ids = []
-	_wait.text = "Esperando a turma escolher..." if game.states.size() > 1 else ""
+	Ui.speak(_wait, "Esperando a turma escolher..." if game.states.size() > 1 else "")
 	game.pick(i)
 
 func _card(i: int, id: String, lv: int) -> Button:
@@ -441,7 +447,9 @@ func _card(i: int, id: String, lv: int) -> Button:
 	v.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	v.add_theme_constant_override("separation", 9)
 	b.add_child(v)
-	var kind := Ui.label("%s%s" % [Data.KIND_NAME[u["kind"]], "" if not id in ["q", "r", "f"] else "  ·  " + id.to_upper()], 14, col.darkened(0.38))
+	var slot := Data.slot_of(id)
+	var tag := "  ·  " + id.to_upper() if id in ["q", "r", "f"] else ("  ·  NOVO" if slot != "" and lv == 0 else "")
+	var kind := Ui.label("%s%s" % [Data.KIND_NAME[u["kind"]], tag], 14, col.darkened(0.38))
 	kind.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	v.add_child(kind)
 	var ic := Ui.Icon.new(icon_id(id, cls), 92)
@@ -484,20 +492,32 @@ func _unhandled_input(e: InputEvent) -> void:
 
 # ── Painéis ─────────────────────────────────────────────────────────────────
 
+const UP := 40   # nove lugares cabem antes do botão de postura
+
+func _up_icon(s: PState, id: String) -> void:
+	var ic := Ui.Icon.new(icon_id("w%d" % s.lv("w") if id == "arma" and s.lv("w") > 0 else id, s.cls), UP)
+	var l := Ui.label(str(s.lv(id)), 16, Color.WHITE, 7)
+	l.position = Vector2(26, 19)
+	ic.add_child(l)
+	_ups.add_child(ic)
+
 func refresh_ups() -> void:
 	if _ups == null or not game.states.has(game.me):
 		return
 	for c in _ups.get_children():
 		c.queue_free()
 	var s: PState = game.states[game.me]
-	for id: String in s.ups:
-		if id in ["q", "r", "f", "w"]:
-			continue   # aparecem na barra de skills
-		var ic := Ui.Icon.new(icon_id("w%d" % s.lv("w") if id == "arma" and s.lv("w") > 0 else id, s.cls), 46)
-		var l := Ui.label(str(s.lv(id)), 16, Color.WHITE, 7)
-		l.position = Vector2(31, 24)
-		ic.add_child(l)
-		_ups.add_child(ic)
+	_up_icon(s, "arma")
+	for q: Array in [["seu", Data.MAX_TRAITS], ["trofeu", Data.MAX_TROPHIES]]:   # Q, R e F aparecem na barra de skills
+		for id: String in s.ups:
+			if Data.slot_of(id) == q[0]:
+				_up_icon(s, id)
+		for k in int(q[1]) - s.filled(q[0]):   # lugares vazios
+			var e := Panel.new()
+			e.custom_minimum_size = Vector2(UP, UP)
+			e.mouse_filter = Control.MOUSE_FILTER_IGNORE
+			e.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.08, 0.16, 0.35), 12, 2, Color(Data.KIND_COL[q[0]], 0.45)))
+			_ups.add_child(e)
 	for c in _items.get_children():
 		c.queue_free()
 	if s.lv("w") > 0:
@@ -882,7 +902,9 @@ class SkillSlot extends Control:
 			_text(c + Vector2(0, 9), "%d" % ceili(cd), 26, Color.WHITE)
 		if ready:
 			draw_arc(c, 33, 0, TAU, 40, Color(1, 1, 1, 0.9), 2.5, true)
-		if not Ui.touch:
+		if Pad.on:
+			_text(Vector2(12, 16), Pad.key(["LB", "RB", "Y"][k]), 17, Ui.SUN)
+		elif not Ui.touch:
 			_text(Vector2(10, 16), Data.SKILL_KEYS[k], 17, Ui.SUN)
 		if sk["cost"] > 0:
 			_text(Vector2(size.x - 10, size.y - 1), str(sk["cost"]), 15, s.info()["gauge_cor"])
@@ -908,7 +930,10 @@ class StanceSlot extends Control:
 			icon.id = id
 			icon.queue_redraw()
 		icon.modulate = Color.WHITE if not s.downed else Color(0.5, 0.48, 0.58)
-		if not Ui.touch:
+		if Pad.on:   # direcional para cima
+			draw_colored_polygon(PackedVector2Array([Vector2(9, 0), Vector2(18, 14), Vector2(0, 14)]), Ui.INK)
+			draw_colored_polygon(PackedVector2Array([Vector2(9, 3.5), Vector2(15, 12), Vector2(3, 12)]), Ui.SUN)
+		elif not Ui.touch:
 			_text(Vector2(9, 15), "C", 17, Ui.SUN)
 		_text(Vector2(31, 70), "ATAQUE" if s.mode == 1 else "DEFESA", 14, Color("ffc24d") if s.mode == 1 else Color("a8d0ff"))
 	func _text(p: Vector2, t: String, sz: int, col: Color) -> void:
@@ -920,3 +945,29 @@ class StanceSlot extends Control:
 ## Com um painel aberto, clicar é usar o painel, não atacar.
 func busy() -> bool:
 	return _menu != null or _end != null or _offer.visible or _gate_p != null
+
+## A tela em que o controle navega agora.
+func pad_screen() -> Control:
+	if _menu != null:
+		return _menu
+	if _end != null:
+		return _end
+	if offering():
+		return _offer
+	return _gate_p
+
+## B no controle: fecha o que dá para fechar. Devolve se fechou algo.
+func pad_back() -> bool:
+	if _menu != null:
+		_toggle_menu()
+	elif _big != null:
+		toggle_map()
+	else:
+		return busy()
+	return true
+
+func pad_start() -> void:
+	if _big != null:
+		toggle_map()
+	if _end == null:
+		_toggle_menu()
