@@ -4,8 +4,9 @@ extends Node3D
 ## Base dos mapas: gerado por semente (todos os jogadores montam o mesmo) + dia e noite.
 ## Sozinha, esta classe é o Parque da Cidade. Os outros mapas (map_*.gd) trocam só o que é deles.
 
-const HALF := 145.0
-const DENSE := 1.7      # o mapa cresceu: a mata acompanha
+const HALF := Data.MAP_H + 37.0
+const K := Data.MAP_H / 108.0      # as medidas nasceram num mapa de 216 m; o que é da borda acompanha
+const DENSE := 1.7 * K * K         # e a mata também
 var arenas: Array[Vector2] = []   # onde cada chefe aparece, um por noite
 var chart: ImageTexture           # desenho do mapa visto de cima
 var obstacles: Dictionary = {}   # célula 4x4 -> [Vector3(x, z, raio)]
@@ -38,7 +39,7 @@ static func make(id: String) -> World:
 func build(seed_value: int, classic := false) -> void:
 	_rng.seed = seed_value
 	if not classic:   # o palco do menu usa sempre o mesmo desenho
-		_ph = [_rng.randf() * TAU, _rng.randf() * TAU, _rng.randf() * TAU, _rng.randf_range(40.0, 50.0)]
+		_ph = [_rng.randf() * TAU, _rng.randf() * TAU, _rng.randf() * TAU, _rng.randf_range(46.0, 58.0)]
 		_spokes = _rng.randi_range(3, 5)
 	_shape()
 	_make_light()
@@ -96,7 +97,6 @@ func set_look(k: int) -> void:
 	_sun.directional_shadow_max_distance = 38.0 if k < 2 else 48.0
 	_env.glow_enabled = k == 2
 	_env.ssao_enabled = false
-	Engine.max_fps = 60
 
 ## frac = quanto da fase já passou (0..1). Entardecer e amanhecer são transições suaves.
 func set_time(frac: float, night: bool, blood: float, d: float) -> void:
@@ -147,7 +147,7 @@ func _path_at(p: Vector2) -> float:
 	var a := atan2(p.y, p.x)
 	var best := absf(r - _ring_r(a)) - 1.5
 	var sq := pow(pow(p.x, 4.0) + pow(p.y, 4.0), 0.25)   # segunda volta, quadrada, perto da borda
-	best = minf(best, absf(sq - 82.0 - sin(a * 5.0 + _ph[1]) * 3.0) - 1.5)
+	best = minf(best, absf(sq - 82.0 * K - sin(a * 5.0 + _ph[1]) * 3.0) - 1.5)
 	for k in _spokes:
 		var dir := Vector2.from_angle(TAU * k / _spokes + _ph[2])
 		var along := p.dot(dir)
@@ -194,14 +194,14 @@ func _place_pois() -> void:
 		_poi("gong", _gong_at(k), true, {"day": k + 1, "on": false})
 	for k in 8:
 		_poi("gate", _gate(k), true, {"n": k})
-	for k in 5:
-		_poi("lair", _spot(88.0, 22.0, 4.0, func(p: Vector2) -> bool: return away(p, "lair") > 40.0 and away(p, "gate") > 28.0), true, {"kind": 0})
-	for k in 4:
-		_poi("arsenal", _spot(90.0, 14.0, 3.0, func(p: Vector2) -> bool: return away(p, "arsenal") > 45.0 and away(p, "gate") > 18.0), true, {"size": mini(k, 2), "tier": mini(k, 2)})
+	for k in 8:
+		_poi("lair", _spot(Data.MAP_H - 20.0, 22.0, 4.0, func(p: Vector2) -> bool: return away(p, "lair") > 40.0 and away(p, "gate") > 28.0), true, {"kind": 0})
+	for k in 6:
+		_poi("arsenal", _spot(Data.MAP_H - 18.0, 14.0, 3.0, func(p: Vector2) -> bool: return away(p, "arsenal") > 45.0 and away(p, "gate") > 18.0), true, {"size": k % 3, "tier": k % 3})
 	# Perto das entradas os acampamentos são fracos; quanto mais para dentro, mais fortes
 	var spots: Array[Vector2] = []
-	for k in 19:
-		var p := _spot(94.0, 17.0, 4.0, func(p: Vector2) -> bool: return away(p, "gate") > 14.0)
+	for k in 32:
+		var p := _spot(Data.MAP_H - 14.0, 17.0, 4.0, func(p: Vector2) -> bool: return away(p, "gate") > 14.0)
 		if p != Vector2.INF:
 			spots.append(p)
 			_poi("camp", p, true)
@@ -210,13 +210,13 @@ func _place_pois() -> void:
 	for q in pois:
 		if q["t"] == "camp":
 			var at := spots.find(q["p"])
-			var size := 0 if at < 7 else (1 if at < 14 else 2)
+			var size := 0 if at < 11 else (1 if at < 23 else 2)
 			q.merge({"size": size, "ember": n % 3, "tier": size})
 			n += 1
-	for k in 4:
-		_poi("totem", _spot(90.0, 14.0, 3.0), true, {"size": mini(k, 2)})
-	for k in 3:
-		var p := _spot(80.0, 13.0, 3.2, func(p: Vector2) -> bool: return away(p, "shop") > 50.0)
+	for k in 6:
+		_poi("totem", _spot(Data.MAP_H - 18.0, 14.0, 3.0), true, {"size": k % 3})
+	for k in 5:
+		var p := _spot(Data.MAP_H - 28.0, 13.0, 3.2, func(p: Vector2) -> bool: return away(p, "shop") > 50.0)
 		if p == Vector2.INF:
 			continue
 		_poi("shop", p, true)
@@ -224,10 +224,10 @@ func _place_pois() -> void:
 		for j in 3:
 			_block(p + Vector2(-2.0 + j * 2.0, 0), 0.75)
 			_poi("stall", p + Vector2(-1.8 + j * 1.8, 1.0), false, {"item": Data.roll_item(_rng, 0.35)})
-	for k in 40:
-		_poi("chest", _spot(100.0, 9.0, 0.8), false)
-	for k in 100:
-		_poi("bin", _spot(103.0, 6.5, 0.6), false)
+	for k in 74:
+		_poi("chest", _spot(Data.MAP_H - 8.0, 9.0, 0.8), false)
+	for k in 185:
+		_poi("bin", _spot(Data.MAP_H - 5.0, 6.5, 0.6), false)
 
 ## Distância até o lugar mais perto de um tipo
 func away(p: Vector2, t: String) -> float:
@@ -243,19 +243,19 @@ func _near_arena(p: Vector2, gap: float) -> bool:
 			return true
 	return false
 
-## Três clareiras longe uma da outra: uma por noite.
+## Três clareiras longe uma da outra, cada uma numa região: todo dia a turma atravessa o mapa para uma área nova.
 func _find_arenas() -> void:
-	var apart := 78.0
-	for t in 4000:
+	var apart := 125.0
+	for t in 6000:
 		if arenas.size() == 3:
 			return
-		var p := _any(74.0)
-		apart = maxf(40.0, apart - 0.02)
-		if p.length() < 32.0 or not _dry(p, 20.0):
+		var p := _any(Data.MAP_H - 44.0)
+		apart = maxf(60.0, apart - 0.02)
+		if p.length() < 45.0 or not _dry(p, 20.0):
 			continue
 		var ok := true
 		for a in arenas:
-			ok = ok and a.distance_to(p) > apart
+			ok = ok and a.distance_to(p) > apart and (t > 3000 or region_of(a) != region_of(p))
 		if ok:
 			arenas.append(p)
 
@@ -265,9 +265,13 @@ func _gong_at(k: int) -> Vector2:
 const SIDES := [Vector2(-1, -1), Vector2(0, -1), Vector2(1, -1), Vector2(1, 0), Vector2(1, 1), Vector2(0, 1), Vector2(-1, 1), Vector2(-1, 0)]
 const SIDE_NAMES := ["noroeste", "norte", "nordeste", "leste", "sudeste", "sul", "sudoeste", "oeste"]
 
+## Para que lado fica um ponto, visto de quem olha (índice de SIDE_NAMES).
+static func side_of(v: Vector2) -> int:
+	return posmod(roundi((v.angle() + PI * 0.75) / (PI / 4.0)), 8)
+
 ## As entradas do mapa: oito, em volta da borda, de preferência num caminho.
 func _gate(k: int) -> Vector2:
-	var p: Vector2 = SIDES[k] * 93.0
+	var p: Vector2 = SIDES[k] * (Data.MAP_H - 15.0)
 	for t in 60:   # na praia, o norte é mar: anda para dentro até achar areia
 		if _dry(p, 6.0):
 			break
@@ -276,7 +280,7 @@ func _gate(k: int) -> Vector2:
 	var miss := INF
 	for t in 240:
 		var q := p + Vector2.from_angle(t * 2.4) * sqrt(t) * 1.3
-		if edge(q) > 101.0 or not _dry(q, 4.0) or in_wall(q, 1.6):
+		if edge(q) > Data.MAP_H - 7.0 or not _dry(q, 4.0) or in_wall(q, 1.6):
 			continue
 		var m := p.distance_to(q) + (0.0 if _path_at(q) < -0.4 else 14.0)
 		if m < miss:
@@ -284,15 +288,30 @@ func _gate(k: int) -> Vector2:
 			best = q
 	return best
 
-func _make_ground() -> void:
-	var n := 470
-	_splat = Image.create(n, n, false, Image.FORMAT_RGB8)
-	for y in n:
+## Imagem n x n pintada ponto a ponto, uma linha por tarefa: no celular isto era quase todo o tempo de carregar.
+func _paint(n: int, col: Callable) -> Image:
+	var rows: Array = []
+	rows.resize(n)
+	var job := WorkerThreadPool.add_group_task(func(y: int) -> void:
+		var b := PackedByteArray()
+		b.resize(n * 3)
 		for x in n:
-			var p := (Vector2(x + 0.5, y + 0.5) / n - Vector2(0.5, 0.5)) * HALF * 2.0
-			_splat.set_pixel(x, y, Color(
-				clampf(0.5 - _path_at(p) * 0.6, 0.0, 1.0),
-				clampf(0.5 + _plaza_at(p) * 0.6, 0.0, 1.0), 0.0))
+			var c: Color = col.call(x, y)
+			b[x * 3] = c.r8
+			b[x * 3 + 1] = c.g8
+			b[x * 3 + 2] = c.b8
+		rows[y] = b, n)
+	WorkerThreadPool.wait_for_group_task_completion(job)
+	var all := PackedByteArray()
+	for b: PackedByteArray in rows:
+		all.append_array(b)
+	return Image.create_from_data(n, n, false, Image.FORMAT_RGB8, all)
+
+func _make_ground() -> void:
+	var n := int(HALF * 3.24)
+	_splat = _paint(n, func(x: int, y: int) -> Color:
+		var p := (Vector2(x + 0.5, y + 0.5) / n - Vector2(0.5, 0.5)) * HALF * 2.0
+		return Color(clampf(0.5 - _path_at(p) * 0.6, 0.0, 1.0), clampf(0.5 + _plaza_at(p) * 0.6, 0.0, 1.0), 0.0))
 	for q in pois:   # terra batida em volta das fogueiras e totens
 		if not q["t"] in ["camp", "totem", "arsenal", "lair", "gong"]:
 			continue
@@ -396,7 +415,7 @@ func sees(a: Vector2, b: Vector2, body := 0.0) -> bool:
 			return false
 	return true
 
-const NAV := 54
+const NAV := int(Data.MAP_H * 0.5)
 func _make_nav() -> void:
 	if walls.is_empty():
 		return
@@ -444,10 +463,24 @@ func resolve(p: Vector2, r: float) -> Vector2:
 		p = off_walls(p, r)
 	return inside(p, r)
 
+## used só cresce: cada item entra uma vez num quadriculado de 4 m, e a busca olha só os vizinhos.
+var _taken: Dictionary = {}
+var _taken_n := 0
 func _free(p: Vector2, r: float, used: Array[Vector3]) -> bool:
-	for u in used:
-		if Vector2(u.x, u.y).distance_to(p) < u.z + r:
-			return false
+	while _taken_n < used.size():
+		var u := used[_taken_n]
+		_taken_n += 1
+		for y in range(floori((u.y - u.z) / 4.0), floori((u.y + u.z) / 4.0) + 1):
+			for x in range(floori((u.x - u.z) / 4.0), floori((u.x + u.z) / 4.0) + 1):
+				var c := Vector2i(x, y)
+				if not _taken.has(c):
+					_taken[c] = []
+				_taken[c].append(u)
+	for y in range(floori((p.y - r) / 4.0), floori((p.y + r) / 4.0) + 1):
+		for x in range(floori((p.x - r) / 4.0), floori((p.x + r) / 4.0) + 1):
+			for u: Vector3 in _taken.get(Vector2i(x, y), []):
+				if Vector2(u.x, u.y).distance_to(p) < u.z + r:
+					return false
 	return true
 
 ## Um lote por bloco de 40 m: o que está fora da câmera nem é desenhado.
@@ -472,6 +505,8 @@ func _batch(mesh: Mesh, xfs: Array, mat: Material, shadow: bool) -> void:
 	mi.multimesh = mm
 	mi.material_override = mat
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_ON if shadow else GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
+	if Ui.touch and not shadow:
+		mi.visibility_range_end = 62.0   # capim e flor lá no fundo do menu: ninguém vê, e eram milhares
 	add_child(mi)
 
 func _xf(p: Vector2, s: float, yaw: float) -> Transform3D:
@@ -581,8 +616,8 @@ func _populate() -> void:
 	var lamps: Array[Transform3D] = []
 	for k in 4:
 		lamps.append(_lamp(Vector2.from_angle(TAU * k / 4.0 + _ph[2] + PI / 4.0) * 8.6, used))
-	for k in 16:
-		var a := TAU * k / 16.0 + 0.1
+	for k in 20:
+		var a := TAU * k / 20.0 + 0.1
 		lamps.append(_lamp(Vector2.from_angle(a) * (_ring_r(a) + 2.6), used))
 	for q in pois:   # e um em cada entrada
 		if q["t"] == "gate":
@@ -602,7 +637,7 @@ func _populate() -> void:
 	# Cada região tem a sua mata; árvores soltas quebram os campos
 	for region in 4:
 		var mesh: ArrayMesh = [Models.tree(3), Models.tree(2), Models.pine(), Models.tree(0)][region]
-		_multi(mesh, _scatter(85, 1.25, 0.85, 1.35, used, 1.0, 0.32, 98.0, region), leafy)
+		_multi(mesh, _scatter(85, 1.25, 0.85, 1.35, used, 1.0, 0.32, Data.MAP_H - 10.0, region), leafy)
 	for v in 2:
 		_multi(Models.tree(v), _scatter(26, 1.35, 0.9, 1.3, used, 1.2, 0.32), leafy)
 	_multi(Models.pine(), _scatter(20, 1.1, 0.9, 1.3, used, 1.0, 0.30), leafy)
@@ -648,19 +683,16 @@ func _chart_col(p: Vector2) -> Color:
 	return land.lerp([Color("c98f9c"), Color("c9a04a"), Color("3f7f7a"), Color("4f8f4c")][region_of(p)], 0.35) if soil == 0 else land
 
 func _make_chart() -> void:
-	var n := 324   # 1,5 ponto por metro
+	var n := int(Data.MAP_H * 3.0)   # 1,5 ponto por metro
 	var k := n / (Data.MAP_H * 2.0)
-	var im := Image.create(n, n, false, Image.FORMAT_RGB8)
 	var sn := _splat.get_width()
 	var way := land.lightened(0.45) if soil != 1 else Color("4a4858")
 	var square := land.lightened(0.62)
 	var dirt := land.darkened(0.30)
-	for y in n:
-		for x in n:
-			var p := Vector2(x + 0.5, y + 0.5) / k - Vector2.ONE * Data.MAP_H
-			var s := _splat.get_pixelv(Vector2i((p / (HALF * 2.0) + Vector2(0.5, 0.5)) * sn))
-			var c := square if s.g > 0.5 else (way if s.r > 0.5 else (dirt if s.b > 0.5 else _chart_col(p)))
-			im.set_pixel(x, y, c)
+	var im := _paint(n, func(x: int, y: int) -> Color:
+		var p := Vector2(x + 0.5, y + 0.5) / k - Vector2.ONE * Data.MAP_H
+		var s := _splat.get_pixelv(Vector2i((p / (HALF * 2.0) + Vector2(0.5, 0.5)) * sn))
+		return square if s.g > 0.5 else (way if s.r > 0.5 else (dirt if s.b > 0.5 else _chart_col(p))))
 	var tree := land.darkened(0.28)
 	for cell: Array in obstacles.values():
 		for o: Vector3 in cell:

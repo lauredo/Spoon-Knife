@@ -4,18 +4,20 @@ Roguelike cooperativo online para 1 a 4 guaxinins, em 3D visto de cima (Godot 4.
 sobrevivência de `../godot_game`, que fica guardado e intacto.
 
 ## A partida
-1. **Entrada:** todo dia o jogo para, mostra o mapa e cada um escolhe por onde entrar (1 a 8; em grupo há 30 s).
-2. **Dia (180 s):** o lugar do **chefe de hoje** já está marcado. Aos 50 s a **névoa** começa a fechar em volta dele e para em
-   62 m; aos 130 s fecha até 30 m. Fora do círculo ela tira vida, e nem escudo segura. No caminho: acampamentos (carta),
+1. **Entrada:** só no começo da partida o jogo mostra o mapa e cada um escolhe por onde entrar (1 a 8; em grupo há 30 s).
+2. **Dia (240 s):** o lugar do **chefe de hoje** já está marcado. Aos 80 s a **névoa** começa a fechar em volta dele e para em
+   72 m; aos 175 s fecha até 30 m. Fora do círculo ela tira vida, e nem escudo segura. No caminho: acampamentos (carta),
    mini chefes (troféu e item raro), arsenais (arma), baús, loja.
 3. **Noite:** o chefe chega no centro do círculo aos 15 s, ou antes se alguém bater o **gongo** (E), com item a mais. A luta tem prazo: aos
    90 s a névoa volta a fechar e perto dos 175 s engole tudo. Chefe caído: item, moedas, troféu e arma para todos.
-4. **Terceira noite:** o chefe do mapa. Derrubou, venceu e **liberou o mapa seguinte**. Todos caídos, acabou.
-5. **Entre partidas:** tampinhas compram melhorias permanentes na toca.
+4. **Amanhecer:** a partida segue no mesmo mapa e de onde a turma parou. O que foi limpo fica limpo, a névoa se abre inteira e o próximo
+   chefe aparece longe dali, numa região nova (seta, aviso com a direção e ondas no minimapa).
+5. **Terceira noite:** o chefe do mapa. Derrubou, venceu e **liberou o mapa seguinte**. Todos caídos, acabou.
+6. **Entre partidas:** tampinhas compram melhorias permanentes na toca.
 
 ## Mapas
 Abrem em ordem: vencer um libera o próximo (`Meta.stage`). O anfitrião escolhe entre os que já abriu, ou sorteia. Cada mapa é 15%
-mais duro que o anterior e paga mais tampinhas. São quadrados, com 216 m de lado. Cada partida tem uma semente nova; mapa e semente aparecem no menu de pausa.
+mais duro que o anterior e paga mais tampinhas. São quadrados, com 300 m de lado (`Data.MAP_H`). Cada partida tem uma semente nova; mapa e semente aparecem no menu de pausa.
 
 | Mapa | O que muda | Inimigos | Chefe final (noite 3) |
 |---|---|---|---|
@@ -48,13 +50,13 @@ turma pula uma fase, e fora da brecha dano alto demais bate no RESISTIU (`taken`
 
 ## Celular (Android)
 Alavanca à esquerda; ataque, skills e esquiva à direita. Tocar mira sozinho em quem estiver mais perto; arrastar mira na mão, e
-voltar ao centro cancela. Toque no minimapa para abrir o mapa. Controle bluetooth usa os mesmos botões do PC (testado só com controle simulado).
+voltar ao centro cancela. Toque no minimapa para abrir o mapa. Esquentou? Em Ajustes ou na pausa: 30 quadros e gráficos no Leve. Controle bluetooth usa os mesmos botões do PC (testado só com controle simulado).
 Três níveis de imagem (Ajustes ou pausa); se ficar abaixo de 27 quadros por segundo, desce um sozinho. Sem Steam no celular não há
 código de sala: só sozinho ou na mesma rede, pelo endereço. O GitHub gera o APK e o abre num Android virtual (`.github/teste_android.sh`).
 A assinatura do APK fica no rascunho de release `chave-android`: apagar esse rascunho impede as atualizações por cima.
 
 ## Mini chefes
-Cinco tocas por mapa (cabeça laranja com chifres), três tipos por mapa, trocados a cada dia. Dois golpes próprios cada, em `champ.gd`.
+Oito tocas por mapa (cabeça laranja com chifres), três tipos por mapa. Dois golpes próprios cada, em `champ.gd`.
 Dão um **troféu** (cartas que só eles e os chefes dão: Fúria, Eco, Carrasco...) e um item raro para todos.
 
 | Mapa | Mini chefes |
@@ -66,13 +68,19 @@ Dão um **troféu** (cartas que só eles e os chefes dão: Fúria, Eco, Carrasco
 
 ## Equilíbrio (medido com o robô, sozinho)
 Primeiro chefe sem carta: ninguém vence. Com 7 cartas, o normal de um dia: Paladino e Bardo em 100 a 120 s, White Mage em cerca de 170 s.
-O robô de Black Mage ainda perde. Ao mexer em dano, medir de novo. Números em `BOSS_HP`, `BOSS_DMG`, `FOG` e `FOG_BOSS` (data.gd).
+O robô de Black Mage ainda perde. Nas noites 1 e 2 cada chefe tem um fator de vida (`BOSS_K`), para a luta
+durar entre 60 e 95 s com qualquer um. O Siri-Rei não ganhou vida: numa luta mais longa ele derrubava o robô. Ao mexer em dano, medir de novo. Números em `BOSS_HP`, `BOSS_DMG`, `FOG` e `FOG_BOSS` (data.gd).
 
 ## Limite de aprimoramentos
 Cabem **5 aprimoramentos** e **3 troféus** diferentes por partida (`MAX_TRAITS` e `MAX_TROPHIES`). Com os 5 lugares cheios, as cartas só
 melhoram o que você já tem, a classe (arma, Q, R, F) ou oferecem outra arma. Classe, armas e Pizza Dividida não ocupam lugar.
-Sanguessuga, Lâmina Sedenta e Dentadura dividem um teto de cura: 4% da vida máxima por segundo (`LEECH`). Meta: ninguém vence o chefe
-da terceira noite parado, só apertando skill, nem com todas as cartas de cura.
+
+## Poções, e nada de roubo de vida
+**Nada no jogo cura por acertar ou matar.** Esse tipo de cura cresce com o dano e no fim da partida ninguém mais cai. No lugar dela há poções:
+cada guaxinim leva 2 (`POTS`), cada uma devolve 40% da vida em 1,2 s, e quem bebe anda mais devagar. Enchem ao amanhecer, e cada lugar limpo
+devolve uma. O troféu Cantil Fundo leva mais uma, e o item Canudo Dobrável faz cada uma curar mais, até 60%.
+Ainda curam: skills de cura (gastam medidor ou recarga), Soneca Boa e Band-Aid (valor fixo por segundo), comida, fonte e Pizza.
+Meta: ninguém vence o chefe da terceira noite parado, só apertando skill.
 
 ## Armas
 Cada classe tem três, em `data.gd` (WEAPONS): mudam o ataque **e** as skills. Ex.: Arco Flamejante põe fogo nas flechas e
@@ -84,34 +92,58 @@ chefe. Uma por vez: a nova troca a atual, mas o nível da arma da classe continu
 |---|---|---|---|
 | Paladino, defesa | Tanque | Fé: enche ao tomar dano | Égide, Provocar, Consagração |
 | Paladino, ataque | Dano, bom para jogar solo | Fé: enche ao acertar a espada | Martelo de Luz, Toque de Luz (cura), Cruz Magna |
-| Bardo | Dano e apoio | Ritmo: enche ao acertar flechas | Acorde Cortante, Hino de Guerra, Marcha Ligeira |
+| Bardo | Dano e apoio | Ritmo: 5 por disparo que acerta, não por flecha | Acorde Cortante, Hino de Guerra, Marcha Ligeira |
 | White Mage | Cura | Lírios: enche ao acertar magia | Cura (reergue com 60), Medica, Sagrado |
 | Black Mage | Dano em área | Astral: enche ao completar conjurações | Fireball, Meteoro, Ley Lines |
+| Assassina | Dano corpo a corpo, frágil e rápida | Sombra: enche ao acertar as adagas | Passo Mortal, Rajada de Cortes, Dança Sombria |
+
+A Assassina usa duas adagas: três cortes alternando as mãos e um quarto com as duas, que bate dobrado. O **Passo Mortal** corta todos no
+caminho e **volta na hora se matar alguém** (o botão pula e brilha); apertar no meio de um Passo guarda o próximo. Quem aperta se move na própria tela
+sem esperar o anfitrião, que refaz o mesmo caminho para o dano (`rush_path` e `_tick_rushes` em `combat.gd`, `_rush` em `game.gd`).
+A Rajada solta seis cortes em uma área. Na Dança Sombria, o Passo mata na hora quem ficar com menos de 30% da vida, menos chefes e mini chefes.
+
+**Personalizar** (menu e sala): corpo, pelo, corte, cor do cabelo e roupa, com rosa nas três paletas. Cada classe guarda o seu, fica salvo e a turma vê.
+É só enfeite. As opções estão em `Data.SKIN`; 0 é o de fábrica (a Assassina nasce com corpo feminino e cabelo branco comprido).
 
 O ataque básico sai no clique (pode segurar), na direção do mouse. Skill de área: a tecla mira e o clique lança (a mesma
 tecla de novo também lança; botão direito cancela). Skills em si ou na turma saem direto na tecla. No controle: gatilho direito ataca,
 analógico direito mira. O Black Mage conjura parado: andar interrompe, e pancada corta o Meteoro, menos nas Ley Lines.
+Com o círculo no chão, **F de novo o traz até você**, uma vez por uso e com o tempo que restava (`_move_ley` em `combat.gd`).
 O Paladino troca de postura com **C** (cima no direcional do controle). Sozinho, começa no ataque; em grupo, na defesa. A Fé é a
 mesma nas duas, cada postura tem suas recargas, e uma carta de Q, R ou F melhora a skill das duas. No ataque ele bate em sequência
 de três (o terceiro gira), anda 7% mais rápido, perde a aura e metade da resistência. O Martelo perde 20% do dano por inimigo,
 até o mínimo de 20%. A Cruz Magna solta três ondas em volta dele, cada vez maiores, e cada uma cobra 10% da vida máxima,
 com qualquer arma; com 30% de vida ou menos ela não sai (`CROSS_R` e `CROSS_LIFE`). O dano da espada sai quando a lâmina passa, não no clique (`SWING_HIT` em `combat.gd`, poses em `raccoon.gd`).
+O Bardo canta **uma canção por vez**: Hino e Marcha se calam (outro Bardo pode cantar a outra). As flechas extras batem com 60% da força.
+Medido na noite 2 com as mesmas cartas: Bardo em uns 75 s, Paladino em uns 100 s.
 Textos, custos e recargas em `data.gd` (CLASSES); efeitos em `combat.gd`.
 
 ## Regras de projeto
 - **Mapa aberto, não horda.** 4 a 8 mobs por acampamento; fora deles, bandos pequenos (1 a 5) andam pelo mapa e avançam em quem chega perto. À noite a rua enche, com teto.
   (Referências: Megabonk para armas automáticas e rodadas; Lort para mapa aberto, acampamentos e loot.)
 - **Todo golpe avisa.** O inimigo agacha e pisca antes do bote. Encostar não machuca.
+- **Lugar vazio até alguém chegar perto.** Acampamentos, arsenais e tocas ganham gente a 60 m, com a força do dia (`_tick_asleep`). Ao amanhecer, os intactos e distantes se esvaziam de novo (`_doze_off`).
 - **Acampamento dorme.** Acorda junto; se você fugir, desiste e volta para a fogueira.
 - **Upgrade é prêmio de acampamento** (1 de 3 cartas para cada um) + uma brasa que melhora a turma toda.
 - **Moeda pega vale para todos.** Ninguém disputa loot com o amigo.
 - **Baú encarece** a cada dia e a cada baú aberto pela turma.
 - Tema: só guaxinins, em mapas variados.
 
-## Controles
-WASD andar · Espaço esquivar · Q, R, F skills (ou botões do mouse) · C postura do Paladino · E usar · 1/2/3 escolher carta · Esc menu. 
+## Trava de alvo e ataque automático
+**Trava:** a mira, o olhar e as skills vão no alvo, e a câmera enquadra os dois. Pega até 17 m, solta depois de 21 m; se o alvo cai, passa para quem
+estiver brigando perto dele. No PC escolhe quem está perto do mouse; no controle, quem está à frente (analógico direito troca); no celular, o botão
+de mira ou um toque no bicho. É só da tela de quem usa: nada vai para a rede além da mira de sempre.
 
-Controle: analógico esquerdo anda, RT ataca, LB, RB e Y skills, A ou B esquiva, X usa, cima troca a postura, View abre o mapa, Start pausa.
+**Automático:** bate em quem entra no alcance e não acorda acampamento dormindo. Já vem ligado no celular e desligado no PC.
+Os dois ligam e desligam em Ajustes ou na pausa (`Meta.lock`, `Meta.auto_atk`).
+
+**Desenho entre passos:** a luta anda a 60 passos por segundo e a tela no ritmo dela. `Game._shown` e `PState.eye` dão a posição do quadro;
+desenhar direto de `pos` faz tudo tremer em telas de 90, 120 ou 144.
+
+## Controles
+WASD andar · Espaço esquivar · Q, R, F skills (ou botões do mouse) · C postura do Paladino · E usar · V poção · Tab (ou botão do meio) trava o alvo, roda do mouse troca · 1/2/3 escolher carta · Esc menu. 
+
+Controle: analógico esquerdo anda, RT ataca, LB, RB e Y skills, A ou B esquiva, X usa, LT bebe a poção, R3 trava o alvo, cima troca a postura, View abre o mapa, Start pausa.
 O analógico direito mira; solto, a mira vai sozinha em quem estiver mais perto. Nas telas, direcional ou analógico escolhe, A aperta e B volta.
 Digitar nome ou código da sala ainda pede teclado (ou o da tela, no celular).
 

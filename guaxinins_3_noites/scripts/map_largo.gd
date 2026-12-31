@@ -18,21 +18,22 @@ func _shape() -> void:
 	land = Color("7a7685")
 	lamp_col = Color("ffab52")   # vapor de sódio
 	lamp_range = 11.0
-	_xs = [-_rng.randf_range(83.0, 87.0), -_rng.randf_range(54.0, 60.0), -26.0, 26.0, _rng.randf_range(54.0, 60.0), _rng.randf_range(83.0, 87.0)]
-	_zs = [-_rng.randf_range(79.0, 82.0), -_rng.randf_range(51.0, 55.0), -21.0, 21.0, _rng.randf_range(48.0, 53.0), _rng.randf_range(77.0, 82.0)]
-	var xe: Array[float] = [-118.0]
+	_xs = [-_rng.randf_range(117.0, 121.0), -_rng.randf_range(85.0, 90.0), -_rng.randf_range(54.0, 59.0), -26.0, 26.0, _rng.randf_range(54.0, 59.0), _rng.randf_range(85.0, 90.0), _rng.randf_range(117.0, 121.0)]
+	_zs = [-_rng.randf_range(115.0, 119.0), -_rng.randf_range(82.0, 87.0), -_rng.randf_range(51.0, 55.0), -21.0, 21.0, _rng.randf_range(48.0, 53.0), _rng.randf_range(80.0, 85.0), _rng.randf_range(113.0, 118.0)]
+	var rim := Data.MAP_H + 10.0
+	var xe: Array[float] = [-rim]
 	xe.append_array(_xs)
-	xe.append(118.0)
-	var ze: Array[float] = [-118.0]
+	xe.append(rim)
+	var ze: Array[float] = [-rim]
 	ze.append_array(_zs)
-	ze.append(118.0)
+	ze.append(rim)
 	var all: Array[Rect2] = []
 	for i in xe.size() - 1:
 		for j in ze.size() - 1:
 			var a := Vector2(xe[i] + ROAD, ze[j] + ROAD)
 			var b := Vector2(xe[i + 1] - ROAD, ze[j + 1] - ROAD)
 			var rc := Rect2(a, b - a)
-			if i == 3 and (j == 3 or j == 2):
+			if i == 4 and (j == 4 or j == 3):
 				continue   # a praça, e o quarteirão da igreja com o IFCS
 			all.append(rc)
 	for k in range(all.size() - 1, 0, -1):
@@ -43,7 +44,7 @@ func _shape() -> void:
 	for pass_n in 2:   # os chefes das noites 1 e 2 ganham um terreno inteiro; o da última, a praça
 		for rc in all:
 			var c := rc.get_center()
-			if arenas.size() > pass_n or edge(c) > 78.0 or c.length() < 42.0 or minf(rc.size.x, rc.size.y) < 17.0 or (pass_n == 1 and c.distance_to(arenas[0]) < 62.0):
+			if arenas.size() > pass_n or edge(c) > Data.MAP_H - 35.0 or c.length() < 62.0 or minf(rc.size.x, rc.size.y) < 17.0 or (pass_n == 1 and c.distance_to(arenas[0]) < 110.0):
 				continue
 			arenas.append(c)
 			_lots.append(rc)
@@ -51,8 +52,8 @@ func _shape() -> void:
 			break
 	arenas.append(Vector2(0, 4))
 	for rc in all:
-		var play := rc.intersection(Rect2(-107, -107, 214, 214))
-		if play.size.x > 14.5 and play.size.y > 14.5 and _lots.size() < 38:
+		var play := rc.intersection(Rect2(-Data.MAP_H + 1.0, -Data.MAP_H + 1.0, Data.MAP_H * 2.0 - 2.0, Data.MAP_H * 2.0 - 2.0))
+		if play.size.x > 14.5 and play.size.y > 14.5 and _lots.size() < 68:
 			_open_lot(play)
 		else:
 			_blocks.append(rc.grow(-1.5))
@@ -182,7 +183,7 @@ func _populate() -> void:
 			_block(p, 0.7)
 	for l in _lots:
 		for p: Vector2 in [l.position + Vector2(2.2, 2.4), l.end - Vector2(2.2, 2.4), Vector2(l.end.x - 2.2, l.position.y + 2.4)]:
-			if _rng.randf() < 0.6 and edge(p) < 104.0 and _free(p, 1.0, used) and not in_wall(p, 0.9):
+			if _rng.randf() < 0.6 and edge(p) < Data.MAP_H - 4.0 and _free(p, 1.0, used) and not in_wall(p, 0.9):
 				trees.append(_xf(p, _rng.randf_range(0.8, 1.1), _rng.randf() * TAU))
 				used.append(Vector3(p.x, p.y, 1.4))
 				_block(p, 0.7)
@@ -205,7 +206,7 @@ func _populate() -> void:
 	var phones: Array[Transform3D] = []
 	for b in _blocks + _lots:
 		var p := Vector2(b.position.x + 0.2, b.end.y + 0.6) if _rng.randf() < 0.5 else Vector2(b.end.x - 0.2, b.end.y + 0.6)
-		if edge(p) < 104.0 and _free(p, 0.6, used) and not in_wall(p, 0.4):
+		if edge(p) < Data.MAP_H - 4.0 and _free(p, 0.6, used) and not in_wall(p, 0.4):
 			used.append(Vector3(p.x, p.y, 0.8))
 			phones.append(_xf(p, 1.0, _rng.randf_range(-0.6, 0.6)))
 			_block(p, 0.35)
@@ -213,14 +214,14 @@ func _populate() -> void:
 
 	# Carros parados no meio-fio
 	var cars: Array = [[], [], [], []]
-	for t in 280:
+	for t in 540:
 		var down := _rng.randf() < 0.45
 		var side := 1.0 if _rng.randf() < 0.5 else -1.0
 		var p := Vector2.ZERO
 		if down:
-			p = Vector2(_xs[_rng.randi() % _xs.size()] + side * 2.9, _rng.randf_range(-102, 102))
+			p = Vector2(_xs[_rng.randi() % _xs.size()] + side * 2.9, _rng.randf_range(-Data.MAP_H + 6.0, Data.MAP_H - 6.0))
 		else:
-			p = Vector2(_rng.randf_range(-102, 102), _zs[_rng.randi() % _zs.size()] + side * 2.9)
+			p = Vector2(_rng.randf_range(-Data.MAP_H + 6.0, Data.MAP_H - 6.0), _zs[_rng.randi() % _zs.size()] + side * 2.9)
 		if _in_square(p) > -1.0 or not _free(p, 3.4, used):
 			continue
 		var cross := false
@@ -290,7 +291,7 @@ func _row(rows: Array, rc: Rect2, side: int) -> void:
 			1: p = Vector2(rc.end.x, rc.position.y + at)
 			2: p = Vector2(rc.position.x + at, rc.position.y)
 			3: p = Vector2(rc.position.x, rc.position.y + at)
-		if edge(p) > 124.0:
+		if edge(p) > Data.MAP_H + 16.0:
 			continue
 		var v := _rng.randi() % 6
 		if v == last:

@@ -18,6 +18,14 @@ var pools: Array[Dictionary] = []     # chão em chamas, gelado ou florido: {by,
 var storms: Array[Dictionary] = []    # relâmpagos do Meteoro da Tempestade: {by, p, r, n, t, dmg}
 var _zaps := 0                        # saltos de raio que ainda cabem neste instante
 const POOL_T := 5.0
+const LEY_STEP := 1.5              # mais perto que isto do centro, reposicionar não faz nada (nem gasta a vez)
+const STAB := [0.28, 0.28, 0.28, 0.46]   # tempo de cada corte das adagas; o quarto é duplo
+const RUSH_LEN := 6.6              # Passo Mortal: distância e duração
+const RUSH_T := 0.22
+const RUSH_W := 1.25               # quem estiver a essa distância do caminho leva
+const FLURRY_GAP := 0.11
+var rushes: Array[Dictionary] = []    # Passos em andamento: {by, path, dir, t, dmg, hit, won, eco}
+var flurries: Array[Dictionary] = []  # Rajadas: {by, p, r, n, t, dmg}
 const METEOR_FALL := 0.8           # do fim da conjuração até bater no chão
 
 func _init(game: Game) -> void:
@@ -36,11 +44,17 @@ func tick(d: float) -> void:
 	_tick_meteors(d)
 	_tick_pools(d)
 	_tick_storms(d)
+	_tick_rushes(d)
+	_tick_flurries(d)
 	for s: PState in g.states.values():
-		s.leech = minf(s.leech + Data.LEECH * s.max_hp * d, Data.LEECH_BANK * s.max_hp)
+		if s.downed:
+			s.buff["pocao"] = 0.0
+		elif s.on("pocao"):
+			s.hp = minf(s.max_hp, s.hp + s.max_hp * s.pot_heal() * minf(d, s.buff["pocao"]) / Data.POT_T)
 		for b: String in s.buff:
 			s.buff[b] = maxf(0.0, float(s.buff[b]) - d)
 		s.mode_cd -= d
+		s.ley_t = maxf(0.0, s.ley_t - d)
 		for k in s.scd.size():
 			s.scd[k] = maxf(0.0, float(s.scd[k]) - d)
 		s.shield_t -= d
@@ -60,6 +74,7 @@ func tick(d: float) -> void:
 			"bardo": _bard(s)
 			"white": _white(s)
 			"black": _black(s, d)
+			"assassina": _assassin(s, d)
 
 func aim_dir(s: PState) -> Vector2:
 	var v := s.aim - s.pos
@@ -178,6 +193,8 @@ func aura_r(s: PState) -> float:
 
 ## Quanto dura o golpe n na tela. Rápido o bastante para caber antes do próximo.
 func swing_time(s: PState, n: int) -> float:
+	if s.cls == "assassina":
+		return float(STAB[n]) / s.haste_k() * (0.87 if s.el() == "lua" else 1.0)
 	return minf(0.55, float(SWING[s.mode][n]) / s.haste_k() * (1.15 if s.el() == "raio" else 1.0))
 
 func _paladin(s: PState, d: float) -> void:
@@ -222,8 +239,6 @@ func _blade(s: PState) -> void:
 			n += 1
 			g._damage(e, dmg, s, v * (14.0 if spin else 9.0))
 			touch(s, e, dmg)
-	if s.el() == "sede" and n > 0:
-		s.drink(mini(n, 4) * (1.0 + 0.012 * s.max_hp))
 	if s.el() == "fogo" and s.hit_n == (2 if s.mode == 1 else 1):   # o último golpe da sequência solta a onda
 		_shot(Data.WAVE, s, s.hit_dir * 16.0, dmg * 0.7, 0.62, 99)
 		g._ev([Game.EV_ACT, s.id, "onda", s.hit_dir, 0.0])
@@ -263,11 +278,9 @@ func _tick_crosses(d: float) -> void:
 			continue
 		var n: int = z["n"]
 		var r: float = CROSS_R[n] * s.area
-		s.hp = maxf(minf(s.hp, 1.0), s.hp - s.max_hp * Data.CROSS_LIFE)   # o escudo não paga, e ela nunca derruba
+		s.hp = maxf(minf(s.hp, 1.0), s.hp - s.max_hp * s.cross_life())   # o escudo não paga, e ela nunca derruba
 		g._ev([Game.EV_ACT, s.id, "cruz", Vector2(n, 0), r])
 		var got := g._near(s.pos, r)
-		if s.el() == "sede":
-			s.drink(mini(got.size(), 6) * 0.012 * s.max_hp)
 		for e in got:
 			e.stun = maxf(e.stun, 0.35)
 			g._damage(e, z["dmg"], s, (e.pos - s.pos).normalized() * 3.0)
@@ -276,6 +289,114 @@ func _tick_crosses(d: float) -> void:
 		z["t"] = CROSS_WAIT
 		if n + 1 >= CROSS_R.size():
 			crosses.remove_at(k)
+
+# ── Assassina ───────────────────────────────────────────────────────────────
+
+func _assassin(s: PState, d: float) -> void:
+	s.combo_t -= d
+	if s.hit_t > 0.0:
+		s.hit_t -= d
+		if s.hit_t <= 0.0:
+			_stab(s)
+	if not _wants(s):
+		return
+	var n := s.combo if s.combo_t > 0.0 else 0
+	s.cds["arma"] = float(STAB[n]) * (0.87 if s.el() == "lua" else 1.0)
+	s.combo = (n + 1) % STAB.size()
+	s.combo_t = swing_time(s, n) + 0.45
+	s.hit_n = n
+	s.hit_dir = aim_dir(s)
+	s.hit_t = swing_time(s, n) * SWING_HIT
+	g._ev([Game.EV_ACT, s.id, "adaga%d" % n, s.hit_dir, stab_r(s, n)])
+
+func stab_r(s: PState, n: int) -> float:
+	return (3.3 if n == 3 else 3.0) * s.area
+
+func _stab(s: PState) -> void:
+	var two := s.hit_n == 3
+	var dmg := (14.0 + 7.0 * (s.lv("arma") - 1)) * s.dmg_k() * (2.0 if two else 1.0)
+	var n := 0
+	for e in g._near(s.pos, stab_r(s, s.hit_n)):
+		var v := (e.pos - s.pos).normalized()
+		if v.dot(s.hit_dir) > 0.2 or e.pos.distance_to(s.pos) < 0.9:
+			n += 1
+			g._damage(e, dmg, s, v * (7.0 if two else 2.5))
+			touch(s, e, dmg, 2 if two else 0)
+	fill(s, (4.0 if two else 2.0) * mini(n, 2))
+
+## Por onde o Passo vai, ponto a ponto: contorna poste e para na parede, igual a quem anda.
+func rush_path(from: Vector2, dir: Vector2) -> PackedVector2Array:
+	var out := PackedVector2Array([from])
+	for k in 16:
+		out.append(g.world.resolve(out[-1] + dir * RUSH_LEN / 16.0, 0.42))
+	return out
+
+## O dano corre junto com ela. Uma morte no caminho devolve a skill na hora.
+func _tick_rushes(d: float) -> void:
+	for k in range(rushes.size() - 1, -1, -1):
+		var z := rushes[k]
+		var s: PState = g.states.get(z["by"])
+		if s == null or s.downed:
+			rushes.remove_at(k)
+			continue
+		z["t"] += d
+		if z["t"] <= 0.0:   # o segundo corte da Lua ainda não saiu
+			continue
+		if z["eco"] and not z["seen"]:
+			z["seen"] = true
+			g._ev([Game.EV_ACT, s.id, "passo_eco", z["path"][0], (z["dir"] as Vector2).angle()])
+		var path: PackedVector2Array = z["path"]
+		var dir: Vector2 = z["dir"]
+		var front := mini(ceili(z["t"] / RUSH_T * 16.0) + 1, 16)
+		for e in g._near(path[8], RUSH_LEN * 0.5 + RUSH_W + 0.5):
+			if z["hit"].has(e.id):
+				continue
+			var near := INF
+			for j in front + 1:
+				near = minf(near, path[j].distance_to(e.pos))
+			if near > RUSH_W + e.r:
+				continue
+			z["hit"][e.id] = true
+			var dmg: float = z["dmg"]
+			if s.on("danca") and e != g._boss and not g.champs.has(e.id) and e.hp - dmg < e.max_hp * 0.30:
+				dmg = maxf(dmg, e.hp + 1.0)
+			g._damage(e, dmg, s, dir * 3.0)
+			touch(s, e, dmg)
+			if e.dead and not z["won"]:
+				z["won"] = true
+				s.scd[0] = 0.0
+				g._ev([Game.EV_ACT, s.id, "passo_volta", e.pos, 0.0])
+		if z["t"] >= RUSH_T:
+			rushes.remove_at(k)
+			if s.el() == "lua" and not z["eco"]:
+				rushes.append({"by": s.id, "path": path, "dir": dir, "t": -0.3, "dmg": float(z["dmg"]) * 0.6, "hit": {}, "won": false, "eco": true, "seen": false})
+
+func flurry_n(s: PState) -> int:
+	return 9 if s.el() == "lua" else 6
+
+func flurry_r(s: PState) -> float:
+	return 3.2 * s.area
+
+func _tick_flurries(d: float) -> void:
+	for k in range(flurries.size() - 1, -1, -1):
+		var z := flurries[k]
+		var s: PState = g.states.get(z["by"])
+		if s == null:
+			flurries.remove_at(k)
+			continue
+		z["t"] -= d
+		if z["t"] > 0.0:
+			continue
+		z["n"] -= 1
+		z["t"] += FLURRY_GAP
+		var last: bool = z["n"] <= 0
+		var dmg: float = float(z["dmg"]) * (2.0 if last else 1.0)
+		for e in g._near(z["p"], z["r"]):
+			e.slow = maxf(e.slow, 0.5)
+			g._damage(e, dmg, s, (e.pos - z["p"]).normalized() * 8.0 if last else Vector2.ZERO)
+			touch(s, e, dmg, 4 if last else 0)
+		if last:
+			flurries.remove_at(k)
 
 # ── À distância ─────────────────────────────────────────────────────────────
 
@@ -303,8 +424,9 @@ func _bard(s: PState) -> void:
 	var dir := _assist(s, 13.0, 0.13)
 	g._ev([Game.EV_ACT, s.id, "flecha", dir, 0.0])
 	var n := 1 + int(l >= 3) + int(l >= 5)
-	for k in n:
-		_shot(Data.ARROW, s, dir.rotated((k - (n - 1) * 0.5) * 0.12) * 25.0, (13.0 + 4.5 * (l - 1)) * s.dmg_k(), 0.55, 2 if l >= 4 else 1)
+	var volley := {}
+	for k in n:   # a flecha do meio (ou a primeira, com duas) vale inteira; as extras, 60%
+		_shot(Data.ARROW, s, dir.rotated((k - (n - 1) * 0.5) * 0.12) * 25.0, (17.0 + 3.5 * (l - 1)) * (1.0 if k == (n - 1) / 2 else 0.6) * s.dmg_k(), 0.55, 2 if l >= 4 else 1).volley = volley
 
 func _white(s: PState) -> void:
 	if not _wants(s):
@@ -319,7 +441,7 @@ func _white(s: PState) -> void:
 	var dir := (t.pos - s.pos).normalized() if t != null else _assist(s, 11.0, 0.2)
 	g._ev([Game.EV_ACT, s.id, "luz", dir, 0.0])
 	for k in 1 + int(l >= 4):
-		var e := _shot(Data.ORB, s, dir.rotated(0.5 * (k * 2 - 1) if l >= 4 else 0.0) * 13.0, (24.0 + 8.0 * (l - 1)) * s.dmg_k(), 1.9 if s.el() == "lua" else 1.5, 3 if s.el() == "lua" else 1)
+		var e := _shot(Data.ORB, s, dir.rotated(0.5 * (k * 2 - 1) if l >= 4 else 0.0) * 13.0, (24.0 + 8.0 * (l - 1)) * s.dmg_k(), 1.9 if s.el() == "lua" else 1.5, 4 if s.el() == "lua" else 1)
 		e.from = Vector2(t.id if t != null else -1, 0)
 
 func holy_r(s: PState) -> float:
@@ -473,15 +595,17 @@ func tick_shots(d: float) -> void:
 			if e.kind == Data.FIRE:
 				over = true
 				break
-			fill(s, float(HIT_GAUGE.get(s.cls, 0.0)) * (2.0 if e.el == "rosa" else 1.0))
+			if e.kind != Data.ARROW or e.volley.is_empty():
+				fill(s, float(HIT_GAUGE.get(s.cls, 0.0)) * (2.0 if e.el == "rosa" else 1.0))
+			if e.kind == Data.ARROW:   # o Ritmo é por disparo, não por flecha nem por corpo atravessado
+				e.volley["acertou"] = true
 			g._damage(o, e.dmg, s, e.vel.normalized() * 4.0)
 			touch(s, o, e.dmg, 4 if e.elite else 1)   # flecha do Acorde Cortante congela na hora
 			if e.el == "fogo":
 				_splash(s, o.pos, o, (2.0 if e.kind == Data.ORB else 1.4) * s.area, e.dmg * (0.45 if e.kind == Data.ORB else 0.30))
-			elif e.el == "lua":   # salta para o próximo e cura quem está pior
+			elif e.el == "lua":   # salta para o próximo
 				e.from.x = -1
 				e.life = maxf(e.life, 0.9)
-				_moon(s)
 			e.left -= 1
 			if e.left <= 0:
 				over = true
@@ -494,12 +618,6 @@ func tick_shots(d: float) -> void:
 			elif e.kind == Data.HAMMER:
 				g._ev([Game.EV_ACT, s.id, "martelo_fim", e.pos, 0.0])
 			_end(e)
-
-func _moon(s: PState) -> void:
-	var o := _worst(s, 14.0)
-	if o != null:
-		o.hp = minf(o.max_hp, o.hp + 2.5 + 0.8 * s.lv("arma"))
-		g._ev([Game.EV_ACT, s.id, "lua", o.pos, 0.0])
 
 func _worst(s: PState, r: float, but: PState = null) -> PState:
 	var out: PState = null
@@ -603,6 +721,9 @@ func use(s: PState, k: int, aim: Vector2) -> void:
 		return
 	if not s.can(k):
 		return
+	if s.can_move_ley(k):
+		_move_ley(s)
+		return
 	var sk: Dictionary = s.skills()[k]
 	var cost: float = sk["cost"]
 	aim = s.pos + (aim - s.pos).limit_length(13.0)
@@ -641,15 +762,22 @@ func use(s: PState, k: int, aim: Vector2) -> void:
 		"bardo0":
 			var dir := (aim - s.pos).normalized() if aim.distance_to(s.pos) > 0.3 else s.face
 			var n := 7 + 3 * lv
+			var volley := {}
 			for j in n:
 				_shot(Data.ARROW, s, dir.rotated((j - (n - 1) * 0.5) * 1.1 / n) * 26.0, (13.0 + 4.0 * s.lv("arma")) * s.dmg_k(), 0.5, 2).elite = true
+				g.shots[-1].volley = volley
 				if s.el() == "fogo" and j % 3 == 1:   # uma em cada três deixa o chão em chamas
 					g.shots[-1].count = 1
 			g._ev([Game.EV_ACT, s.id, "leque", dir, 0.0])
 		"bardo1", "bardo2":
 			var b := "hino" if k == 1 else "marcha"
+			var other := "marcha" if k == 1 else "hino"
+			for o: PState in g.states.values():   # uma canção por vez: a nova cala a outra. Outro bardo pode cantar junto
+				if o.song_by.get(other, 0) == s.id:
+					o.buff[other] = 0.0
 			for o in _allies(s, 15.0):
 				o.buff[b] = 9.0 + 3.0 * lv
+				o.song_by[b] = s.id
 			g._ev([Game.EV_ACT, s.id, b, s.pos, 15.0])
 		"white0":
 			ok = _cure(s, lv)
@@ -679,15 +807,42 @@ func use(s: PState, k: int, aim: Vector2) -> void:
 		"black2":
 			var t := 12.0 + 3.0 * lv
 			zones.append({"p": s.pos, "r": 3.4, "t": t, "by": s.id})
+			s.ley_t = t
+			s.ley_at = s.pos
 			g._ev([Game.EV_ACT, s.id, "ley", s.pos, t])
 		"black1":
 			_cast_skill(s, 2, aim)
 			return
+		"assassina0":
+			var dir := (aim - s.net_pos).normalized() if aim.distance_to(s.net_pos) > 0.3 else s.face
+			rushes.append({"by": s.id, "path": rush_path(s.net_pos, dir), "dir": dir, "t": 0.0,
+				"dmg": (45.0 + 20.0 * lv + 10.0 * (s.lv("arma") - 1)) * s.dmg_k(), "hit": {}, "won": false, "eco": false, "seen": true})
+			s.invuln = maxf(s.invuln, RUSH_T + 0.12)
+			g._ev([Game.EV_ACT, s.id, "passo", s.net_pos, dir.angle()])
+		"assassina1":
+			flurries.append({"by": s.id, "p": aim, "r": flurry_r(s), "n": flurry_n(s), "t": 0.12, "dmg": (20.0 + 7.0 * lv + 4.0 * (s.lv("arma") - 1)) * s.dmg_k()})
+			g._ev([Game.EV_ACT, s.id, "rajada", aim, flurry_r(s)])
+		"assassina2":
+			s.buff["danca"] = 6.0 + 1.5 * lv
+			g._ev([Game.EV_ACT, s.id, "danca", s.pos, 0.0])
 	if ok:
 		s.gauge -= cost
 		var key: String = sk["nome"]
 		g.stats["skills"][key] = int(g.stats["skills"].get(key, 0)) + 1
 		s.scd[s.slot(k)] = float(sk["cd"]) * s.cd_k()
+
+## Uma vez por uso: o círculo vem até você, com o tempo que ainda tinha.
+func _move_ley(s: PState) -> void:
+	if s.pos.distance_to(s.ley_at) < LEY_STEP:
+		return
+	for k in range(zones.size() - 1, -1, -1):   # a última que ele abriu
+		var z := zones[k]
+		if z["by"] == s.id:
+			z["p"] = s.pos
+			s.ley_t = 0.0
+			s.ley_at = s.pos
+			g._ev([Game.EV_ACT, s.id, "ley_move", s.pos, z["t"]])
+			return
 
 func _allies(s: PState, r: float) -> Array[PState]:
 	return g.alive().filter(func(o: PState) -> bool: return o == s or o.pos.distance_to(s.pos) < r)

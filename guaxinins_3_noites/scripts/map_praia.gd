@@ -2,14 +2,15 @@ extends World
 
 ## Praia de Muriqui: mar ao norte, areia, calçadão em ondas e o gramado das casas ao sul.
 
-var _shore := Vector3(-54.0, 6.0, 0.0)
+var _shore := Vector3(-75.0, 6.0, 0.0)
 var _cross: Array[float] = []
 
 func _shape() -> void:
 	soil = 2
 	land = Color("d9bd84")
-	_shore = Vector3(_rng.randf_range(-58.0, -48.0), _rng.randf_range(4.0, 8.0), _rng.randf() * TAU)
-	_cross = [_rng.randf_range(-92.0, -76.0), _rng.randf_range(-48.0, -28.0), _rng.randf_range(-6.0, 8.0), _rng.randf_range(34.0, 50.0), _rng.randf_range(76.0, 92.0)]
+	_shore = Vector3(_rng.randf_range(-80.0, -68.0), _rng.randf_range(4.0, 8.0), _rng.randf() * TAU)
+	for k in 7:   # ruas que sobem do calçadão até as casas
+		_cross.append((k - 3) * 41.0 + _rng.randf_range(-8.0, 8.0))
 
 ## A mesma conta do ground.gdshader
 func coast(x: float) -> float:
@@ -35,7 +36,8 @@ func _path_at(p: Vector2) -> float:
 	if p.y > _walk(p.x):
 		for k in _cross.size():
 			best = minf(best, absf(p.x - _cross[k] - sin(p.y * 0.06 + k * 2.0) * 5.0) - 1.4)
-		best = minf(best, absf(p.y - 78.0 - sin(p.x * 0.05 + _ph[1]) * 5.0) - 1.4)   # a rua das casas
+		for z: float in [72.0, 118.0]:   # as ruas das casas
+			best = minf(best, absf(p.y - z - sin(p.x * 0.05 + _ph[1]) * 5.0) - 1.4)
 	return best
 
 func _chart_col(p: Vector2) -> Color:
@@ -58,8 +60,8 @@ func _populate() -> void:
 	var lamps: Array[Transform3D] = []
 	for k in 4:
 		lamps.append(_lamp(Vector2.from_angle(TAU * k / 4.0 + PI / 4.0) * 8.8, used))
-	for k in 18:
-		var x := -102.0 + k * 12.0
+	for k in 25:
+		var x := -144.0 + k * 12.0
 		var p := Vector2(x, _walk(x) + (3.6 if k % 2 == 0 else -3.6))
 		if _free(p, 0.6, used):
 			lamps.append(_lamp(p, used))
@@ -69,10 +71,10 @@ func _populate() -> void:
 	_multi(Models.lamp(), lamps, lit)
 
 	var huts: Array[Transform3D] = []
-	for t in 90:
-		if huts.size() >= 10:
+	for t in 130:
+		if huts.size() >= 14:
 			break
-		var x := _rng.randf_range(-98, 98)
+		var x := _rng.randf_range(-Data.MAP_H + 10.0, Data.MAP_H - 10.0)
 		var p := Vector2(x, _walk(x) - 6.5)
 		if not _free(p, 4.5, used):
 			continue
@@ -81,8 +83,8 @@ func _populate() -> void:
 		_wall(Rect2(p - Vector2(2.4, 1.7), Vector2(4.8, 3.4)))
 	_multi(Props.kiosk(), huts, lit)
 	var benches: Array[Transform3D] = []
-	for k in 20:
-		var x := -100.0 + k * 10.6
+	for k in 27:
+		var x := -138.0 + k * 10.6
 		var p := Vector2(x, _walk(x) + 3.9)
 		if _free(p, 1.0, used) and _path_at(p) > 0.4:
 			used.append(Vector3(p.x, p.y, 1.2))

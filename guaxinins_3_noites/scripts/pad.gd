@@ -6,10 +6,10 @@ extends Node
 ## O destaque é desenhado por cima, então vale para botão, carta, número do mapa e volume.
 
 const BUTTONS := {"A": JOY_BUTTON_A, "B": JOY_BUTTON_B, "X": JOY_BUTTON_X, "Y": JOY_BUTTON_Y}
-const SONY := {"A": "✕", "B": "○", "X": "□", "Y": "△", "LB": "L1", "RB": "R1", "RT": "R2", "Start": "Options", "View": "Share"}
+const SONY := {"A": "✕", "B": "○", "X": "□", "Y": "△", "LB": "L1", "RB": "R1", "RT": "R2", "LT": "L2", "Start": "Options", "View": "Share"}
 ## O texto de teclado e mouse, e o que ele vira com o controle na mão. {A} é o nome do botão.
 const TALK := [
-	["WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   M mapa", "{RT} atacar (pode segurar)   ·   {LB} {RB} {Y} skills   ·   {A} esquivar   ·   {X} usar   ·   {View} mapa   ·   {Start} pausa"],
+	["WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   V poção   ·   Tab travar alvo   ·   M mapa", "{RT} atacar (pode segurar)   ·   {LB} {RB} {Y} skills   ·   {A} esquivar   ·   {X} usar   ·   {LT} poção   ·   {R3} travar alvo   ·   {View} mapa   ·   {Start} pausa"],
 	["   ·   C trocar postura", "   ·   Direcional para cima: postura"], ["Troca de postura com C", "Troca de postura no direcional para cima"],
 	["Clique ou aperte 1, 2, 3", "Escolha e aperte {A}"], ["Clique num número ou aperte 1 a 8", "Escolha um número e aperte {A}"],
 	["M fecha. O jogo não para!", "{B} fecha. O jogo não para!"], ["Mire e clique", "Mire no analógico direito e aperte"],
@@ -52,7 +52,7 @@ static func say(t: String) -> String:
 	for q: Array in TALK:
 		if t.contains(q[0]):
 			var to: String = q[1]
-			for k: String in ["A", "B", "X", "Y", "LB", "RB", "RT", "Start", "View"]:
+			for k: String in ["A", "B", "X", "Y", "LB", "RB", "RT", "LT", "R3", "Start", "View"]:
 				to = to.replace("{%s}" % k, key(k))
 			t = t.replace(q[0], to)
 	return t

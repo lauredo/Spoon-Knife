@@ -313,6 +313,42 @@ static func weapon(cls: String) -> ArrayMesh:
 			b.ball(Vector3(-0.10, 0.98, 0), Vector3(0.05, 0.20, 0.05), Color("6b4630"), Vector3(0, 0, 32))
 			b.ball(Vector3(0.10, 1.00, 0), Vector3(0.05, 0.18, 0.05), Color("6b4630"), Vector3(0, 0, -32))
 			b.rock(Vector3(0, 1.16, 0), Vector3(0.13, 0.19, 0.13), Color(1.0, 0.42, 0.18, 0.15))
+		"assassina":   # uma em cada mão
+			b.cyl(Vector3(0, 0, 0), 0.045, 0.045, 0.26, Color("5a2036"), Vector3.ZERO, 8)
+			b.ball(Vector3(0, -0.16, 0), Vector3(0.065, 0.065, 0.065), gold)
+			b.box(Vector3(0, 0.15, 0), Vector3(0.30, 0.07, 0.11), gold)
+			b.box(Vector3(0, 0.42, 0), Vector3(0.15, 0.50, 0.05), Color("eef0ff"))
+			b.cyl(Vector3(0, 0.77, 0), 0.0, 0.075, 0.22, Color("eef0ff"), Vector3(0, 45, 0), 4)
+			b.box(Vector3(0, 0.42, 0), Vector3(0.045, 0.44, 0.066), Color(1.0, 0.42, 0.60, 0.4))
+	return b.build()
+
+## Cabelo por corte (ver Data.SKIN): 2 comprido, 3 curto, 4 maria-chiquinha. Preso na cabeça; y = 0 é o pescoço.
+static func hair(cut: int, col: Color) -> ArrayMesh:
+	var b := MB.new()
+	col.a = 0.6   # um pouco de luz própria: o branco continua branco na sombra
+	var dk := col.darkened(0.14)
+	b.ball(Vector3(0, 0.39, -0.06), Vector3(0.468, 0.275, 0.375), col)
+	for q: Array in [[-0.31, 0.44, -16.0, 0.30], [-0.17, 0.50, -10.0, 0.27], [-0.01, 0.53, 6.0, 0.24], [0.15, 0.51, 16.0, 0.27], [0.30, 0.45, 20.0, 0.31]]:   # franja em pontas, jogada para o lado
+		b.cyl(Vector3(q[0], q[1], 0.335 - float(q[0]) * float(q[0]) * 1.25), 0.125, 0.0, q[3], col if absf(q[0]) < 0.2 else col.lightened(0.04), Vector3(-24, float(q[0]) * 70.0, q[2]), 9)
+	match cut:
+		2:
+			for s: float in [-1.0, 1.0]:   # mechas que descem na frente dos ombros
+				b.cyl(Vector3(0.425 * s, 0.07, 0.13), 0.115, 0.0, 0.78, col, Vector3(-4, 0, 3 * s), 9)
+				b.cyl(Vector3(0.40 * s, 0.05, -0.06), 0.15, 0.05, 0.72, dk, Vector3(6, 0, 2 * s), 9)
+			b.ball(Vector3(0, 0.02, -0.29), Vector3(0.42, 0.56, 0.19), col)
+			for q: Array in [[-0.29, -0.40, 0.44], [-0.14, -0.50, 0.52], [0.02, -0.55, 0.56], [0.17, -0.49, 0.50], [0.30, -0.39, 0.42]]:   # pontas nas costas
+				b.cyl(Vector3(q[0], q[1], -0.37), 0.15, 0.0, q[2], col if absf(q[0]) > 0.1 else dk, Vector3(8, 0, float(q[0]) * 30.0), 9)
+		3:
+			for q: Array in [[-0.24, 0.26, 26.0], [0.0, 0.30, 4.0], [0.22, 0.27, -22.0]]:   # topete
+				b.cyl(Vector3(q[0], 0.68, -0.10), 0.0, 0.14, q[1], col, Vector3(-30, 0, q[2]), 9)
+			for q: Array in [[-0.30, 20.0], [0.0, 0.0], [0.30, -20.0]]:   # nuca
+				b.cyl(Vector3(q[0], 0.16, -0.31), 0.19, 0.0, 0.42, dk if q[0] == 0.0 else col, Vector3(-16, 0, -float(q[1]) * 0.4), 9)
+		4:
+			b.ball(Vector3(0, 0.24, -0.22), Vector3(0.40, 0.26, 0.21), dk)
+			for s: float in [-1.0, 1.0]:
+				b.ball(Vector3(0.49 * s, 0.42, -0.16), Vector3(0.09, 0.09, 0.09), Color("ff5f86"))
+				b.ball(Vector3(0.60 * s, 0.28, -0.18), Vector3(0.14, 0.18, 0.14), col, Vector3(0, 0, 30 * s))
+				b.cyl(Vector3(0.68 * s, -0.08, -0.18), 0.155, 0.0, 0.74, col, Vector3(0, 0, 8 * s), 10)
 	return b.build()
 
 static func shield() -> ArrayMesh:
@@ -321,6 +357,16 @@ static func shield() -> ArrayMesh:
 		.cyl(Vector3(0, 0, 0.03), 0.33, 0.33, 0.09, blue, Vector3(90, 0, 0), 6) \
 		.box(Vector3(0, 0, 0.08), Vector3(0.10, 0.46, 0.04), Color("ffcf4d")) \
 		.box(Vector3(0, 0.05, 0.08), Vector3(0.38, 0.10, 0.04), Color("ffcf4d")).build()
+
+## Frasco de poção; y = 0 é o fundo.
+static func flask() -> ArrayMesh:
+	var g := Color("5fe07a")
+	return MB.new().ball(Vector3(0, 0.13, 0), Vector3(0.13, 0.13, 0.13), Color(g, 0.35)) \
+		.cyl(Vector3(0, 0.28, 0), 0.045, 0.06, 0.14, Color("dff7ff"), Vector3.ZERO, 10) \
+		.cyl(Vector3(0, 0.37, 0), 0.055, 0.045, 0.07, Color("b9743c"), Vector3.ZERO, 8).build()
+
+static func gold_pin() -> Color:
+	return Color("ffcf4d")
 
 ## Preso na cabeça; y = 0 é o pescoço.
 static func hat(cls: String) -> ArrayMesh:
@@ -358,6 +404,12 @@ static func hat(cls: String) -> ArrayMesh:
 			b.cyl(Vector3(0.15, 1.31, -0.17), 0.0, 0.10, 0.26, h.darkened(0.12), Vector3(-26, 0, -38), 10)
 			b.cyl(Vector3(0, 0.60, -0.01), 0.36, 0.39, 0.13, Color("3b3170"), Vector3(-5, 0, 0), 16)
 			b.box(Vector3(0, 0.60, 0.38), Vector3(0.17, 0.14, 0.05), Color("ff7a3d"))
+		"assassina":   # só uma flor, sem esconder o cabelo
+			var red := Color("e5365f")
+			for k in 5:
+				var a := TAU * k / 5.0
+				b.ball(Vector3(0.36 + cos(a) * 0.085, 0.66 + sin(a) * 0.085, 0.17), Vector3(0.065, 0.065, 0.04), red, Vector3(0, 28, 0))
+			b.ball(Vector3(0.375, 0.66, 0.20), Vector3(0.045, 0.045, 0.035), gold_pin())
 	return b.build()
 
 ## Onda de fogo da Espada Solar: meia-lua deitada, abrindo para +Z.
@@ -391,7 +443,8 @@ static func charm(cls: String, el: String, col: Color) -> ArrayMesh:
 	var spots: Array = {"paladino": [Vector3(0, 0.35, 0), Vector3(0, 0.62, 0), Vector3(0, 0.90, 0)],
 		"bardo": [Vector3(0, 0.60, 0.05), Vector3(0, 0.0, 0.22), Vector3(0, -0.60, 0.05)],
 		"white": [Vector3(0, 1.08, 0), Vector3(0, 0.62, 0), Vector3(0, 1.38, 0)],
-		"black": [Vector3(0, 1.16, 0), Vector3(0, 0.66, 0), Vector3(0, 1.40, 0)]}[cls]
+		"black": [Vector3(0, 1.16, 0), Vector3(0, 0.66, 0), Vector3(0, 1.40, 0)],
+		"assassina": [Vector3(0, 0.22, 0), Vector3(0, 0.44, 0), Vector3(0, 0.66, 0)]}[cls]
 	for k in 3:
 		var p: Vector3 = spots[k]
 		match el:
@@ -407,7 +460,7 @@ static func charm(cls: String, el: String, col: Color) -> ArrayMesh:
 				for s: float in [-1.0, 1.0]:
 					b.box(p + Vector3(0.12 * s, 0.09, 0), Vector3(0.05, 0.24, 0.05), hot, Vector3(0, 0, -32 * s))
 					b.box(p + Vector3(0.17 * s, -0.08, 0), Vector3(0.05, 0.22, 0.05), hot, Vector3(0, 0, 32 * s))
-			"sede":
+			"sangue":
 				b.ball(p, Vector3(0.09, 0.09, 0.09), hot)
 				for s: float in [-1.0, 1.0]:
 					b.cyl(p + Vector3(0.14 * s, 0, 0), 0.0, 0.06, 0.20, Color("7a1230"), Vector3(0, 0, -90 * s), 4)

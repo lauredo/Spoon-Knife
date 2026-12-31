@@ -16,18 +16,35 @@ var _moves := false
 
 static var _cache: Dictionary = {}
 
+## Voltas e anéis da bola. No celular a peça pequena gasta menos: a câmera fica a 21 m e ninguém vê a diferença.
+static var close_up := false   # peças vistas de perto (os guaxinins, no menu) guardam mais detalhe
+static func _fine(s: Vector3) -> Vector2i:
+	if not Ui.touch:
+		return Vector2i(18, 9)
+	var r := maxf(s.x, maxf(s.y, s.z))
+	if close_up:
+		return Vector2i(10, 5) if r < 0.10 else Vector2i(16, 8)
+	if r < 0.10:
+		return Vector2i(6, 2)
+	if r < 0.22:
+		return Vector2i(8, 3)
+	return Vector2i(10, 5) if r < 0.6 else Vector2i(12, 6)
+
+static func _ball(q: Vector2i) -> Array:
+	if not _cache.has(q):
+		var s := SphereMesh.new()
+		s.radius = 1.0
+		s.height = 2.0
+		s.radial_segments = q.x
+		s.rings = q.y
+		_cache[q] = s.get_mesh_arrays()
+	return _cache[q]
+
 static func _prim(key: String) -> Array:
 	if _cache.has(key):
 		return _cache[key]
 	var m: PrimitiveMesh
 	match key:
-		"ball":
-			var s := SphereMesh.new()
-			s.radius = 1.0
-			s.height = 2.0
-			s.radial_segments = 18
-			s.rings = 9
-			m = s
 		"rock":
 			var s := SphereMesh.new()
 			s.radius = 1.0
@@ -83,11 +100,41 @@ static func _xf(p: Vector3, s: Vector3, rot: Vector3) -> Transform3D:
 
 ## Elipsoide: s = raios. rot em graus.
 func ball(p: Vector3, s: Vector3, col: Color, rot := Vector3.ZERO) -> MB:
-	_add(_prim("ball"), _xf(p, s, rot), col)
+	_add(_ball(_fine(s)), _xf(p, s, rot), col)
 	return self
 
 func rock(p: Vector3, s: Vector3, col: Color, rot := Vector3.ZERO) -> MB:
 	_add(_prim("rock"), _xf(p, s, rot), col)
+	return self
+
+## Aba de pano: chapa com ponta embaixo. p é o meio da borda de cima; ela desce h.
+func flap(p: Vector3, w: float, h: float, thick: float, col: Color, rot := Vector3.ZERO) -> MB:
+	var out: Array[Vector2] = [Vector2(-w * 0.36, 0), Vector2(w * 0.36, 0), Vector2(w * 0.5, -h * 0.70), Vector2(0, -h), Vector2(-w * 0.5, -h * 0.70)]
+	var faces: Array = []
+	for z: float in [0.5, -0.5]:
+		faces.append([out.map(func(q: Vector2) -> Vector3: return Vector3(q.x, q.y, z * thick)), Vector3(0, 0, signf(z))])
+	for k in 5:
+		var a := out[k]
+		var c := out[(k + 1) % 5]
+		var n := Vector3(-(c - a).y, (c - a).x, 0).normalized()
+		faces.append([[Vector3(a.x, a.y, 0.5 * thick), Vector3(c.x, c.y, 0.5 * thick), Vector3(c.x, c.y, -0.5 * thick), Vector3(a.x, a.y, -0.5 * thick)], n])
+	var vs := PackedVector3Array()
+	var ns := PackedVector3Array()
+	var ids := PackedInt32Array()
+	for f: Array in faces:
+		var o := vs.size()
+		for q: Vector3 in f[0]:
+			vs.append(q)
+			ns.append(f[1])
+		var front: bool = (vs[o + 1] - vs[o]).cross(vs[o + 2] - vs[o]).dot(f[1]) < 0.0   # a frente é no sentido do relógio
+		for k in range(1, (f[0] as Array).size() - 1):
+			ids.append_array([o, o + k, o + k + 1] if front else [o, o + k + 1, o + k])
+	var arr := []
+	arr.resize(Mesh.ARRAY_MAX)
+	arr[Mesh.ARRAY_VERTEX] = vs
+	arr[Mesh.ARRAY_NORMAL] = ns
+	arr[Mesh.ARRAY_INDEX] = ids
+	_add(arr, Transform3D(Basis.from_euler(rot * (PI / 180.0)), p), col)
 	return self
 
 func box(p: Vector3, size: Vector3, col: Color, rot := Vector3.ZERO) -> MB:
@@ -100,7 +147,7 @@ func cyl(p: Vector3, r_top: float, r_bot: float, h: float, col: Color, rot := Ve
 	m.top_radius = r_top
 	m.bottom_radius = r_bot
 	m.height = h
-	m.radial_segments = seg
+	m.radial_segments = seg if not Ui.touch else mini(seg, 7 if maxf(r_top, r_bot) < 0.15 else (10 if maxf(r_top, r_bot) < 0.8 else 14))
 	m.rings = 1
 	_add(m.get_mesh_arrays(), _xf(p, Vector3.ONE, rot), col)
 	return self
@@ -109,8 +156,8 @@ func ring(p: Vector3, inner: float, outer: float, col: Color, rot := Vector3.ZER
 	var m := TorusMesh.new()
 	m.inner_radius = inner
 	m.outer_radius = outer
-	m.rings = 20
-	m.ring_segments = 8
+	m.rings = 20 if not Ui.touch or outer > 1.2 else 12
+	m.ring_segments = 8 if not Ui.touch else 5
 	_add(m.get_mesh_arrays(), _xf(p, Vector3.ONE, rot), col)
 	return self
 

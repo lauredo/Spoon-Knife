@@ -9,7 +9,8 @@ const STICK := 96.0          # raio da alavanca
 const DRAG := 24.0           # daqui em diante o dedo está mirando
 const SPOTS := {   # distância do canto de baixo à direita, e raio
 	"atk": [Vector2(-158, -150), 80.0], "s0": [Vector2(-330, -92), 52.0], "s1": [Vector2(-318, -226), 52.0], "s2": [Vector2(-196, -330), 52.0],
-	"dash": [Vector2(-62, -296), 46.0], "stance": [Vector2(-456, -72), 44.0], "use": [Vector2(-470, -196), 54.0]}
+	"dash": [Vector2(-62, -296), 46.0], "stance": [Vector2(-456, -72), 44.0], "use": [Vector2(-470, -196), 54.0],
+	"pot": [Vector2(-318, -350), 44.0], "lock": [Vector2(-62, -402), 38.0]}
 
 var game: Game
 var hud: Hud
@@ -44,6 +45,9 @@ func _layout() -> void:
 		sl.size = Vector2(68, 68) if k < 3 else Vector2(62, 72)
 		sl.scale = Vector2.ONE * z
 		sl.position = spot("s%d" % k if k < 3 else "stance") - sl.size * z * 0.5
+	hud._pot.size = Vector2(62, 72)
+	hud._pot.scale = Vector2.ONE * 1.35
+	hud._pot.position = spot("pot") - Vector2(31, 35) * 1.35
 
 func _pause_at() -> Vector2:
 	return Vector2(size.x - 238 - Ui.inset(), 48)
@@ -73,7 +77,7 @@ func _down(n: int, p: Vector2) -> void:
 	var what := ""
 	var near := INF
 	for id: String in SPOTS:
-		if (id == "stance" and hud._slots.size() < 4) or (id == "use" and _use == ""):
+		if (id == "stance" and hud._slots.size() < 4) or (id == "use" and _use == "") or (id == "lock" and not Meta.lock):
 			continue
 		var gap := p.distance_to(spot(id)) - float(SPOTS[id][1])
 		if gap < 16.0 and gap < near:
@@ -81,7 +85,8 @@ func _down(n: int, p: Vector2) -> void:
 			what = id
 	if what == "" and p.x < size.x * 0.45 and p.y > size.y * 0.22:
 		what = "stick"
-	if what == "":
+	if what == "":   # dedo solto no meio da luta: trava em quem ele encostou
+		game.lock_tap(p)
 		return
 	for h: Dictionary in _hold.values():
 		if h["what"] == what:
@@ -90,6 +95,8 @@ func _down(n: int, p: Vector2) -> void:
 	match what:
 		"dash": dash = true
 		"use": game.use()
+		"pot": game.drink()
+		"lock": game.toggle_lock()
 		"stance": game.swap_stance()
 		"atk": fire = true
 
@@ -174,6 +181,12 @@ func _process(_d: float) -> void:
 	_use = "" if q.is_empty() or s.downed else {"chest": "ABRIR", "stall": "COMPRAR", "gong": "BATER", "totem": "ACEITAR"}[q["t"]]
 	queue_redraw()
 
+func _say(p: Vector2, t: String, sz: int, col: Color) -> void:
+	var f := Ui.font()
+	var o := p - Vector2(f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x * 0.5, 0)
+	draw_string_outline(f, o, t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 7, Ui.INK)
+	draw_string(f, o, t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+
 func _held(id: String) -> bool:
 	for h: Dictionary in _hold.values():
 		if h["what"] == id:
@@ -220,6 +233,18 @@ func _draw() -> void:
 		draw_polyline(PackedVector2Array([c + Vector2(x - 4, -15), c + Vector2(x + 11, 0), c + Vector2(x - 4, 15)]), Color.WHITE, 6.0, true)
 	if game._dash_cd > 0.05:
 		draw_arc(c, 40, -PI / 2, -PI / 2 + TAU * clampf(game._dash_cd / s.dash_cd, 0, 1), 40, Color(0.05, 0.03, 0.1, 0.75), 11.0, true)
+	if Meta.auto_atk:
+		_say(a + Vector2(0, r - 6.0), "AUTO", 17, Color.WHITE)
+	if Meta.lock:   # alvo
+		var l := spot("lock")
+		var red := Color("ff5a4a") if game.lock != null else Color(0.08, 0.06, 0.14, 0.72)
+		draw_circle(l, 38, red)
+		draw_arc(l, 38, 0, TAU, 44, Color(1, 1, 1, 0.75), 3.0, true)
+		draw_arc(l, 15, 0, TAU, 32, Color.WHITE, 4.0, true)
+		draw_circle(l, 4.0, Color.WHITE)
+		for k in 4:
+			var v := Vector2.from_angle(k * PI / 2.0)
+			draw_line(l + v * 13.0, l + v * 24.0, Color.WHITE, 4.0, true)
 	if _use != "":
 		var u := spot("use")
 		draw_circle(u, 54 + 3.0 * sin(Time.get_ticks_msec() * 0.007), Ui.SUN)

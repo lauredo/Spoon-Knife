@@ -9,10 +9,11 @@ GUAXININS: 3 NOITES
 Para jogar junto: um cria a sala e passa o codigo de 5 letras. Os outros digitam e entram.
 Na Steam aparece "Spacewar": e o aplicativo de testes que o jogo usa por enquanto.
 
-WASD andar | Clique atacar | Espaco esquivar | Q R F skills | E usar | M mapa | C postura do Paladino | Esc menu e volume
-Controle: RT atacar | LB RB Y skills | A esquivar | X usar | View mapa | Start pausa | nos menus, A aperta e B volta
+WASD andar | Clique atacar | Espaco esquivar | Q R F skills | E usar | V pocao | Tab travar alvo (roda do mouse troca) | M mapa | C postura do Paladino | Esc menu e volume
+Controle: RT atacar | LB RB Y skills | A esquivar | X usar | LT pocao | R3 travar alvo | View mapa | Start pausa | nos menus, A aperta e B volta
 
-Cada dia: escolha por onde entrar, fique forte no caminho e chegue ate o chefe antes de a nevoa fechar.
+Escolha por onde entrar, fique forte no caminho e chegue ate o chefe antes de a nevoa fechar.
+Sao tres noites no mesmo mapa: a cada amanhecer o proximo chefe aparece em outro canto.
 Vencer um mapa libera o proximo: Parque, Praia, Ferro-Velho, Largo.
 
 Musicas: Kevin MacLeod (incompetech.com), CC BY 4.0. Lista completa em CREDITOS.txt.

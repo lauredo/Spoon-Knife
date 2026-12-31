@@ -132,6 +132,10 @@ func _draw() -> void:
 				spot = e.pos
 	var bp := at(spot) - c
 	bp = c + (bp if full else bp.limit_length(r - 12.0))
+	if game.spot_t > 0.0:   # lugar novo: ondas chamam o olho para ele
+		for k in 2:
+			var w := fmod(game.spot_t * 0.9 + k * 0.5, 1.0)
+			draw_arc(bp, lerpf(34.0, 9.0, w) * big, 0, TAU, 32, Color(1.0, 0.42, 0.32, w), 3.5, true)
 	_crown(bp, (8.0 + 0.8 * sin(Time.get_ticks_msec() * 0.005)) * big, Color("ff4d3d"))
 	if full:
 		_name(bp + Vector2(0, 32), Data.ENEMIES[game.tonight()]["name"], Color("ffb3a6"), 17)

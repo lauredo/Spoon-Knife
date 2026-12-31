@@ -5,7 +5,7 @@ extends Node3D
 ## movimento (por isso o controle nunca atrasa). Os outros recebem "fotos" 20x por segundo e
 ## acontecimentos confiáveis (morte, gema, explosão) para mostrar a mesma coisa.
 
-enum { EV_DEATH, EV_DROP, EV_TAKE, EV_BOOM, EV_POI, EV_RESTOCK, EV_ITEM, EV_PHASE,
+enum { EV_DEATH, EV_DROP, EV_TAKE, EV_BOOM, EV_POI, EV_ITEM, EV_PHASE,
 	EV_CHARGE, EV_HURT, EV_DOWN, EV_UP, EV_PAUSE, EV_ROAR, EV_ALERT, EV_ZAP, EV_BLOCK, EV_ACT,
 	EV_BOSS, EV_AIM, EV_WARN, EV_BLAST, EV_BONK, EV_GUN, EV_TELL, EV_SLAIN,
 	EV_NOTE, EV_GUARD, EV_PUFF, EV_MARK, EV_FORCE, EV_WAVE, EV_LASER, EV_CONE, EV_SIEGE, EV_STRIP, EV_CLOSE,
@@ -42,10 +42,12 @@ var early := false              # chamaram o chefe pelo gongo
 var dawn_t := 0.0               # chefe caído: respiro até amanhecer
 var arenas: Array[Vector2] = []
 var places: Array[Dictionary] = []   # acampamentos e tocas
+var _asleep: Array = []         # lugares onde ninguém chegou perto ainda, só no anfitrião
 var _close: Array[Dictionary] = []   # lugares perto de você: só estes são animados a cada quadro
 var _close_t := 0.0
 var zone_c := Vector2.ZERO     # centro da névoa: o lugar do chefe de hoje
 var zone_r := 400.0
+var spot_t := 0.0              # lugar novo do chefe piscando no mapa
 var boss_t := 0.0              # há quanto tempo a luta com o chefe começou
 var champs: Dictionary = {}    # id do bicho -> Champ, só no anfitrião
 var champ_frac: Dictionary = {}   # id -> vida (0..1) dos mini chefes acordados
@@ -148,6 +150,7 @@ func setup(seed_value: int, map_id := "parque") -> void:
 		s.color = info["color"]
 		s.meta = info["meta"]
 		s.cls = info["cls"]
+		s.skin = info["skin"]
 		s.mode = int(s.cls == "paladino" and ids.size() == 1)   # sozinho, já começa no ataque
 		s.pos = Vector2.from_angle(TAU * i / ids.size() + PI / 2.0) * 4.2
 		s.net_pos = s.pos
@@ -156,7 +159,7 @@ func setup(seed_value: int, map_id := "parque") -> void:
 		states[id] = s
 		var r := Raccoon.new()
 		add_child(r)
-		r.setup(s.cls, s.color, s.name if ids.size() > 1 else "", id == me)
+		r.setup(s.cls, s.color, s.name if ids.size() > 1 else "", id == me, s.skin)
 		racs[id] = r
 	cam = Camera3D.new()
 	cam.fov = 38.0
@@ -180,7 +183,7 @@ func _make_mm(mesh: Mesh, cap: int, mat: Material) -> MultiMesh:
 	var mi := MultiMeshInstance3D.new()
 	mi.multimesh = mm
 	mi.material_override = mat
-	mi.custom_aabb = AABB(Vector3(-160, -5, -160), Vector3(320, 30, 320))
+	mi.custom_aabb = AABB(Vector3(-200, -5, -200), Vector3(400, 30, 400))
 	add_child(mi)
 	return mm
 
@@ -192,13 +195,7 @@ func _begin() -> void:
 			var o := _roll(s, false)
 			if not o.is_empty():
 				_give(s, o[0])
-	for q in world.pois:
-		if q["t"] == "camp":
-			_fill_camp(q["id"])
-		elif q["t"] == "arsenal":
-			_fill_arsenal(q["id"])
-		elif q["t"] == "lair":
-			_fill_lair(q["id"])
+	_asleep = world.pois.filter(func(q: Dictionary) -> bool: return q["t"] in ["camp", "arsenal", "lair"])
 	_ev([EV_PHASE, 1, false])
 	_flush_events()
 	_populate_wild()
@@ -229,7 +226,22 @@ func alive() -> Array[PState]:
 
 # ── Laço ────────────────────────────────────────────────────────────────────
 
+## A luta anda em passos de 1/60 s e a tela no ritmo dela: sem desenhar entre um passo e outro, tudo treme
+## (muito em 120 ou 144 quadros, e em qualquer celular que não segure 60 cravado).
+var _mid := 1.0
+func _shown(e: Ent) -> Vector2:
+	if not is_host or e.was == Vector2.INF or e.was.distance_squared_to(e.pos) > 4.0:
+		return e.pos
+	return e.was.lerp(e.pos, _mid)
+
 func _physics_process(d: float) -> void:
+	if states.has(me):
+		states[me].was = states[me].pos
+	if is_host:
+		for list: Array[Ent] in [foes, shots]:
+			for e in list:
+				e.was = e.pos
+				e.was_h = e.h
 	if not running or over or (hud._menu != null and not Net.online):   # sozinho, a pausa para tudo
 		return
 	if not paused:
@@ -273,10 +285,10 @@ func _host_tick(d: float) -> void:
 	combat.tick(d)
 	combat.tick_shots(d)
 	_tick_players(d)
-	_tick_pois()
 	_drop_acc += d
 	if _drop_acc >= 0.06:
 		_drop_acc = 0.0
+		_tick_pois()
 		_tick_drops()
 	if not over and not _queue.is_empty():
 		var q: Array = _queue.pop_front()
@@ -351,11 +363,14 @@ func _raid_start() -> void:
 	for s: PState in states.values():
 		if s.downed:
 			_raise(s)
+	_refill(99)
 	_boss = _spawn(Data.B_SEWER, true, world.resolve(zone_c, 2.2))
 	boss.start(_boss)
 	boss_t = 0.0
 	_ev([EV_BOSS, Data.B_SEWER, false])
 
+## O dia seguinte é no mesmo mapa e de onde a turma parou: o que foi limpo fica limpo.
+## Só o lugar do chefe muda, para longe, e a névoa se abre inteira outra vez.
 func _dawn() -> void:
 	clock = 0.0
 	night = false
@@ -365,19 +380,20 @@ func _dawn() -> void:
 	for s: PState in states.values():
 		if s.downed:
 			_raise(s)   # o amanhecer reergue os caídos
+	_refill(99)
+	_doze_off()
 	for e: Ent in foes.duplicate():
 		if e.camp < 0 and e.herd < 0:    # o sol espanta os caçadores da noite
 			_vanish(e)
 		else:   # quem sobrou de ontem também ficou mais forte
-			var hk := (1.0 + DAY_HP * (day - 1)) / (1.0 + DAY_HP * (day - 2))
+			var up: Vector2 = Vector2(1.3, 0.30) if Data.is_champ(e.kind) else Vector2(DAY_HP, DAY_DMG)
+			var hk := (1.0 + up.x * (day - 1)) / (1.0 + up.x * (day - 2))
 			e.max_hp *= hk
 			e.hp *= hk
-			e.dmg *= (1.0 + DAY_DMG * (day - 1)) / (1.0 + DAY_DMG * (day - 2))
+			e.dmg *= (1.0 + up.y * (day - 1)) / (1.0 + up.y * (day - 2))
 	_ev([EV_PHASE, day, false])
-	_restock()
 	_flush_events()
 	_populate_wild()
-	_ask_gates()
 
 # ── A névoa ─────────────────────────────────────────────────────────────────
 
@@ -399,7 +415,7 @@ func _tick_zone(d: float) -> void:
 	if not night:
 		zone_r = _fog_at(Data.FOG, clock, _wide())
 	elif dawn_t > 0.0:   # chefe caído: ela se desfaz
-		zone_r = move_toward(zone_r, _wide(), 45.0 * d)
+		zone_r = move_toward(zone_r, _wide(), 60.0 * d)
 	else:
 		if _boss != null:
 			boss_t += d
@@ -452,7 +468,7 @@ func tonight() -> int:
 func gates() -> Array:
 	return world.pois.filter(func(q: Dictionary) -> bool: return q["t"] == "gate")
 
-## No começo de cada dia o jogo para, mostra o mapa e cada um escolhe a sua entrada.
+## Antes do primeiro dia o jogo mostra o mapa e cada um escolhe a sua entrada.
 func _ask_gates() -> void:
 	_choosing = true
 	_choose_t = 30.0
@@ -565,7 +581,7 @@ func _tick_patrols(d: float) -> void:
 		if loose < int((11 + 7 * day) * _team_k(0.45) * (0.6 if duel else 1.0)):
 			_pack(3 + day + (states.size() - 1))
 	else:
-		_patrol = 14.0   # quem foi derrubado vai sendo reposto, longe da vista
+		_patrol = 9.0   # quem foi derrubado vai sendo reposto, longe da vista
 		_populate_wild(1)
 
 func _mob(role: int) -> int:
@@ -592,7 +608,7 @@ func _populate_wild(most := 99) -> void:
 	for e in foes:
 		if e.herd >= 0:
 			have[e.herd] = e.home
-	var want := 21 + 3 * day + 2 * (states.size() - 1)
+	var want := 36 + 4 * day + 2 * (states.size() - 1)
 	for k in mini(most, want - have.size()):
 		var p := _wild_spot(have.values())
 		if p != Vector2.INF:
@@ -601,7 +617,7 @@ func _populate_wild(most := 99) -> void:
 
 func _wild_spot(homes: Array) -> Vector2:
 	for t in 60:
-		var p := Vector2(randf_range(-102, 102), randf_range(-102, 102))
+		var p := Vector2(randf_range(-1.0, 1.0), randf_range(-1.0, 1.0)) * (Data.MAP_H - 6.0)
 		if p.length() < 17.0 or p.distance_to(zone_c) > zone_r - 3.0 or world.in_wall(p, 1.2) or not world._dry(p, 3.0):
 			continue
 		var ok := true
@@ -620,7 +636,7 @@ func _wild_spot(homes: Array) -> Vector2:
 func _herd(at: Vector2) -> void:
 	_herd_n += 1
 	var far := world.away(at, "gate")
-	var tier := 0 if far < 30.0 else (1 if far < 52.0 else 2)
+	var tier := 0 if far < 38.0 else (1 if far < 70.0 else 2)
 	var kinds: Array = []
 	var x := randf()
 	if x < 0.10 and (tier > 0 or day > 1):   # um grandão sozinho
@@ -676,7 +692,7 @@ func _spawn(kind: int, big: bool, at: Vector2, tier := 0, elite := false) -> Ent
 		e.dmg = Data.RAID_DMG
 		e.mode = CHASE
 	elif big:
-		e.max_hp = Data.BOSS_HP[day - 1] * _team_k(1.0) * (1.0 + MAP_HP * lvl)
+		e.max_hp = Data.BOSS_HP[day - 1] * _team_k(1.0) * (1.0 + MAP_HP * lvl) * (float(Data.BOSS_K.get(kind, 1.0)) if day < Data.DAYS else 1.0)
 		e.dmg = Data.BOSS_DMG[day - 1]
 		e.mode = CHASE
 	elif Data.is_champ(kind):
@@ -731,10 +747,10 @@ func _fill_arsenal(i: int) -> void:
 		list.append(e)
 	camps[i] = {"foes": list, "wave": 0}
 
-## Qual mini chefe mora aqui hoje: troca a cada dia, igual em todas as máquinas.
+## Qual mini chefe mora aqui: igual em todas as máquinas.
 func lair_kind(q: Dictionary) -> int:
 	var all: Array = Data.MAPS[map]["champs"]
-	return all[(int(q["id"]) + day + seed_n) % all.size()]
+	return all[(int(q["id"]) + seed_n) % all.size()]
 
 func _fill_lair(i: int) -> void:
 	var q: Dictionary = world.pois[i]
@@ -756,7 +772,37 @@ func _wake_camp(i: int, who: PState) -> void:
 			e.think = randf_range(0.1, 0.4)
 			_ev([EV_ALERT, e.pos])
 
+## O lugar só ganha gente quando alguém chega perto, com a força do dia em que isso acontece.
+const NEAR := 60.0
+func _tick_asleep() -> void:
+	for k in range(_asleep.size() - 1, -1, -1):
+		var q: Dictionary = _asleep[k]
+		for s: PState in states.values():
+			if s.pos.distance_squared_to(q["p"]) < NEAR * NEAR:
+				_asleep.remove_at(k)
+				match q["t"]:
+					"camp": _fill_camp(q["id"])
+					"arsenal": _fill_arsenal(q["id"])
+					"lair": _fill_lair(q["id"])
+				break
+
+## Ao amanhecer, lugar intacto e longe de todos se esvazia: volta com a força do novo dia quando alguém chegar.
+func _doze_off() -> void:
+	for i: int in camps.keys():
+		var q: Dictionary = world.pois[i]
+		if q["t"] == "totem" or states.values().any(func(s: PState) -> bool: return s.pos.distance_to(q["p"]) < NEAR + 5.0):
+			continue
+		var all: Array = camps[i]["foes"]
+		if all.any(func(e: Ent) -> bool: return e.dead or e.mode != IDLE or e.hp < e.max_hp):
+			continue
+		for e: Ent in all:
+			champs.erase(e.id)
+			_vanish(e)
+		camps.erase(i)
+		_asleep.append(q)
+
 func _tick_pois() -> void:
+	_tick_asleep()
 	for i: int in camps.keys():
 		var c: Dictionary = camps[i]
 		var left := 0
@@ -770,6 +816,7 @@ func _tick_pois() -> void:
 			_totem_wave(i)
 			continue
 		camps.erase(i)
+		_refill(1)
 		if q["t"] == "camp":
 			stats["camps"] += 1
 			_queue.append(["PONTO LIMPO!" if map == "largo" else "ACAMPAMENTO LIMPO!", ""])
@@ -892,35 +939,41 @@ func _use() -> void:
 			camps[q["id"]] = {"foes": [], "wave": 0}
 			_totem_wave(q["id"])
 
+# ── Poções ──────────────────────────────────────────────────────────────────
+
+func drink() -> void:
+	var s: PState = states[me]
+	if s.can_drink():
+		_drink.rpc_id(1)
+	elif not s.downed and not s.on("pocao"):
+		hud.deny_pot()
+
+@rpc("any_peer", "call_local", "reliable")
+func _drink() -> void:
+	if not is_host or paused or over or not running:
+		return
+	var id := multiplayer.get_remote_sender_id()
+	var s: PState = states.get(id if id != 0 else 1)
+	if s == null or not s.can_drink():
+		return
+	s.pots -= 1
+	s.buff["pocao"] = Data.POT_T
+	stats["pots"] = int(stats.get("pots", 0)) + 1
+	_ev([EV_ACT, s.id, "pocao", Vector2.ZERO, minf(s.max_hp * s.pot_heal(), s.max_hp - s.hp)])
+
+## Devolve poções à turma: 1 por lugar limpo, todas ao amanhecer.
+func _refill(n: int) -> void:
+	for s: PState in states.values():
+		var got := mini(n, s.max_pots() - s.pots)
+		if got > 0:
+			s.pots += got
+			_ev([EV_ACT, s.id, "frasco", Vector2.ZERO, float(got)])
+
 func _give_item(s: PState, item: String) -> void:
 	s.items[item] = s.it(item) + 1
 	stats["items"] += 1
 	_ev([EV_ITEM, s.id, item])
 	_push_ups(s)
-
-## Amanhecer: acampamentos vencidos são reocupados por gente pior, e o loot volta em parte.
-func _restock() -> void:
-	var ids: Array = []
-	for q in world.pois:
-		if q["t"] == "lair":   # todo dia, mini chefes novos em todas as tocas
-			for e: Ent in camps.get(q["id"], {}).get("foes", []):
-				if not e.dead:
-					champs.erase(e.id)
-					_vanish(e)
-			ids.append(q["id"])
-			q["on"] = true
-			_fill_lair(q["id"])
-			continue
-		if q["on"]:
-			continue
-		if q["t"] == "camp" and randf() < 0.6 + 0.1 * (states.size() - 1):
-			ids.append(q["id"])
-			q["tier"] = int(q["tier"]) + 1
-			q["on"] = true
-			_fill_camp(q["id"])
-		elif (q["t"] == "chest" and randf() < 0.4) or (q["t"] == "bin" and randf() < 0.5):
-			ids.append(q["id"])
-	_ev([EV_RESTOCK, ids])
 
 # ── Bichos ──────────────────────────────────────────────────────────────────
 
@@ -1136,8 +1189,8 @@ func _damage(e: Ent, amount: float, by: PState, knock: Vector2, direct := true) 
 		var o := _hits.size()
 		_hits.resize(o + 9)
 		_hits.encode_u16(o, e.id)
-		_hits.encode_s16(o + 2, int(e.pos.x * 250.0))
-		_hits.encode_s16(o + 4, int(e.pos.y * 250.0))
+		_hits.encode_s16(o + 2, int(e.pos.x * Data.POS_K))
+		_hits.encode_s16(o + 4, int(e.pos.y * Data.POS_K))
 		_hits.encode_u16(o + 6, clampi(roundi(amount), 1, 65535))
 		_hits.encode_u8(o + 8, 1 if crit else 0)
 	if direct and by != null and by.burn > 0.0:
@@ -1149,8 +1202,6 @@ func _damage(e: Ent, amount: float, by: PState, knock: Vector2, direct := true) 
 	if champ != null and not e.dead:
 		champ.took(amount)
 	if direct and by != null:
-		if by.lv("sangue") > 0 and not by.downed:
-			by.drink(minf(amount * 0.015 * by.lv("sangue"), 6.0))
 		if not e.dead and randf() < 0.25 * by.lv("eco"):
 			_damage(e, amount * 0.7, by, Vector2.ZERO, false)
 	if direct and by != null and randf() < 0.10 * by.it("pilha"):
@@ -1170,8 +1221,6 @@ func _kill(e: Ent, by: PState) -> void:
 	_ev([EV_DEATH, e.id, e.kind, e.pos])
 	if by != null:
 		by.kills += 1
-		if not by.downed:
-			by.drink(2.0 * by.it("dentadura"))
 	if e == _boss:
 		_boss_down(e.pos)
 		return
@@ -1414,6 +1463,8 @@ func _give(s: PState, up: String) -> void:
 		_ev([EV_ACT, s.id, "arma", s.pos, 0.0])
 	else:
 		s.ups[up] = s.lv(up) + 1
+		if up == "cantil":
+			s.pots += 1
 		if up == "mestre":
 			for k: String in ["q", "r", "f"]:
 				s.ups[k] = s.lv(k) + 1
@@ -1518,8 +1569,8 @@ func _send_snap() -> void:
 			var o := j * ENT_BYTES
 			b.encode_u16(o, e.id)
 			b.encode_u8(o + 2, e.kind)
-			b.encode_s16(o + 3, int(e.pos.x * 250.0))
-			b.encode_s16(o + 5, int(e.pos.y * 250.0))
+			b.encode_s16(o + 3, int(e.pos.x * Data.POS_K))
+			b.encode_s16(o + 5, int(e.pos.y * Data.POS_K))
 			b.encode_u8(o + 7, clampi(int(e.h * 25.0), 0, 255))
 			b.encode_u8(o + 8, Data.ELS.find(e.el) if e.kind >= 100 else int(fposmod(e.look, TAU) / TAU * 255.0))
 			b.encode_u8(o + 9, (1 if e.elite else 0) | (2 if e.mode == WIND else 0) | (4 if e.mode == IDLE else 0) | (8 if e.stun > 0.0 else 0) | (16 if e.mode == LUNGE else 0)
@@ -1537,7 +1588,7 @@ func _snap(seq: int, b: PackedByteArray) -> void:
 		var id := b.decode_u16(o)
 		if _dead_ids.has(id):
 			continue
-		var p := Vector2(b.decode_s16(o + 3), b.decode_s16(o + 5)) / 250.0
+		var p := Vector2(b.decode_s16(o + 3), b.decode_s16(o + 5)) / Data.POS_K
 		var e: Ent = by_id.get(id)
 		var kind := b.decode_u8(o + 2)
 		if not _mms.has(kind):
@@ -1584,7 +1635,7 @@ func _send_team() -> void:
 		var b := []
 		for k: String in s.buff:
 			b.append(snappedf(s.buff[k], 0.1))
-		rows.append([s.id, s.hp, s.downed, s.revive, s.kills, s.coins, s.gauge, s.shield, s.cast, s.in_ley, b, s.scd, s.mode])
+		rows.append([s.id, s.hp, s.downed, s.revive, s.kills, s.coins, s.gauge, s.shield, s.cast, s.in_ley, b, s.scd, s.mode, snappedf(s.ley_t, 0.1), s.pots])
 	var bf := -1.0
 	if _boss != null and not _boss.dead:
 		bf = _boss.hp / _boss.max_hp
@@ -1627,6 +1678,8 @@ func _team(seq: int, c: float, dy: int, n: bool, bf: float, rows: Array, zr: flo
 				s.buff[keys[k]] = r[10][k]
 			s.scd = r[11]
 			s.mode = r[12]
+			s.ley_t = r[13]
+			s.pots = r[14]
 
 ## Numeradas e sem garantia: uma posição perdida não vale a espera, e uma atrasada é ignorada.
 var _pos_n := 0
@@ -1655,7 +1708,7 @@ func _show_hits(b: PackedByteArray) -> void:
 		var e: Ent = by_id.get(b.decode_u16(o))
 		if e != null:
 			e.flash = 1.0
-		var p := Vector2(b.decode_s16(o + 2), b.decode_s16(o + 4)) / 250.0
+		var p := Vector2(b.decode_s16(o + 2), b.decode_s16(o + 4)) / Data.POS_K
 		if p.distance_to(mine) < 20.0:
 			fx.number(p, b.decode_u16(o + 6), b.decode_u8(o + 8) == 1)
 	Sfx.play("flechada" if states.has(me) and states[me].cls == "bardo" else "hit", -11.0, 1.2, 70)
@@ -1694,10 +1747,6 @@ func _on_event(e: Array) -> void:
 				Sfx.play("pickup" if e[4] == COIN else "craft", -12.0, 1.3, 45)
 		EV_POI:
 			_on_poi(e[1], e[2], e[3], e[4])
-		EV_RESTOCK:
-			for i: int in e[1]:
-				world.pois[i]["on"] = true
-				_make_poi(world.pois[i])
 		EV_ITEM:
 			var it: Dictionary = Data.ITEMS[e[2]]
 			if e[1] == me:
@@ -1910,9 +1959,18 @@ func _on_phase(d: int, n: bool) -> void:
 		zone_c = arenas[d - 1]
 		zone_r = _wide()
 		_set_gong(d)
+		if d > 1:
+			_new_spot()
 	if n:
 		var t: String = ["Eles não param de chegar. O chefe vem aí.", "Vêm mais, e mais fortes. Fiquem juntos!", "Última noite. O pior de todos está a caminho."][d - 1]
 		hud.banner("NOITE %d" % d, t, Color("ff7468") if d == 3 else Color("a9b8ff"))
+
+## Outro dia, outro canto do mapa: diz quem é o chefe e para que lado ir.
+func _new_spot() -> void:
+	var side: String = World.SIDE_NAMES[World.side_of(zone_c - states[me].pos)] if states.has(me) else ""
+	hud.banner("DIA %d" % day, "%s apareceu a %s. A névoa abriu: sigam a seta!" % [Data.nice(tonight()), side], Color("ffdf85"), 5.0)
+	spot_t = 10.0
+	Sfx.play("light", -4.0, 0.6)
 
 ## Só o gongo do lugar de hoje funciona (0: nenhum).
 func _set_gong(d: int) -> void:
@@ -2195,9 +2253,14 @@ func _move_me(d: float) -> void:
 		use()
 	if Input.is_action_just_pressed("stance") and not shut:
 		swap_stance()
+	if Input.is_action_just_pressed("potion") and not hud.busy():
+		drink()
 	for k in 3:
 		if Input.is_action_just_pressed("skill%d" % k) and not shut:
 			_press_skill(k, s)
+	if Input.is_action_just_pressed("lock") and not hud.busy():
+		toggle_lock()
+	_tick_lock(s)
 	s.aim = tc.aim(s) if tc != null else _aim(s)
 	var click := Input.is_action_pressed("attack") and not hud.busy()
 	if tc != null:   # no toque, quem solta a skill é o próprio botão
@@ -2214,16 +2277,28 @@ func _move_me(d: float) -> void:
 	if _hold_fire:
 		_hold_fire = Input.is_action_pressed("attack")
 		click = false
+	_auto_e = _auto_prey(s)
+	if _auto_e != null and not click:
+		click = true
+		s.aim = _auto_e.pos
 	s.atk = click and not s.downed
 	if Net.bot:
 		dir = _bot_dir(s, d)
 		want_dash = randf() < 0.01
 	_dash_cd -= d
 	_dash_t -= d
-	var began := false
+	var began := _rushed
+	_rushed = false
+	if _again and _dash_t <= 0.0:   # apertou no meio do Passo: emenda assim que ele acaba
+		_again = false
+		if s.can(0) and not shut:
+			skill(0, _step_aim(s))
+			began = _rushed
+			_rushed = false
 	if want_dash and _dash_cd <= 0.0 and not s.downed:
 		_dash_cd = s.dash_cd
 		_dash_t = 0.20
+		_dash_v = 21.0
 		_dash_dir = dir.normalized() if dir.length() > 0.1 else s.face
 		s.invuln = maxf(s.invuln, 0.25)
 		racs[me].dash()
@@ -2231,12 +2306,15 @@ func _move_me(d: float) -> void:
 		Sfx.play("attack", -9.0, 1.5)
 		began = true
 	if _dash_t > 0.0:
-		s.vel = _dash_dir * 21.0
+		s.vel = _dash_dir * _dash_v
 	else:
+		if _dash_v > 21.0:   # o Passo termina seco, sem escorregar
+			_dash_v = 21.0
+			s.vel = s.vel.limit_length(s.move_k())
 		s.vel = s.vel.lerp(dir * s.move_k() * (0.22 if s.downed else 1.0), 1.0 - exp(-18.0 * d))
 	if dir.length() > 0.1:
 		s.face = dir.normalized()
-	if s.atk or aiming >= 0:
+	if s.atk or aiming >= 0 or lock != null:
 		s.face = combat.aim_dir(s)
 	var shove := Vector2.ZERO
 	for k in range(forces.size() - 1, -1, -1):
@@ -2247,7 +2325,10 @@ func _move_me(d: float) -> void:
 			forces.remove_at(k)
 		elif not s.downed and v.length() < float(z["r"]) and v.length() > 0.8:
 			shove += v.normalized() * float(z["k"])
-	s.pos = world.resolve(s.pos + (s.vel + shove) * d, 0.42)
+	var go := (s.vel + shove) * d
+	var steps := maxi(1, ceili(go.length() / 0.45))   # em pedaços: nem o Passo atravessa parede
+	for k in steps:
+		s.pos = world.resolve(s.pos + go / steps, 0.42)
 	s.net_pos = s.pos
 	_send_acc += d
 	if states.size() > 1 and (_send_acc >= SNAP_DT or began or s.atk != _atk_sent):
@@ -2255,6 +2336,39 @@ func _move_me(d: float) -> void:
 		_send_acc = 0.0
 		_pos_n += 1
 		_pos.rpc(_pos_n, s.pos, s.vel, began or _dash_t > 0.0, s.atk, s.aim)
+
+var _dash_v := 21.0
+var _rushed := false   # o Passo saiu neste quadro: avisa a posição já
+var _again := false    # pediu outro Passo antes de este acabar
+
+## Para onde vai o Passo sem mouse: quem estiver à frente de quem anda, ou o mais perto de quem está parado.
+func _step_pick(s: PState) -> Vector2:
+	if lock != null:
+		return lock.pos
+	var way := s.vel.normalized() if s.vel.length() > 2.0 else Vector2.ZERO
+	var best: Ent = null
+	for e in _near(s.pos, 7.0):
+		var v := e.pos - s.pos
+		if way != Vector2.ZERO and absf(way.angle_to(v)) > 0.9:
+			continue
+		if best == null or v.length_squared() < best.pos.distance_squared_to(s.pos):
+			best = e
+	return best.pos if best != null else s.pos + (way if way != Vector2.ZERO else s.face) * 7.0
+
+func _step_aim(s: PState) -> Vector2:
+	return _step_pick(s) if (Pad.on and _right_stick() == Vector2.ZERO) or (hud.touch != null and not Pad.on) else s.aim
+
+## Move na hora quem apertou; o anfitrião confere e corta.
+func _rush(s: PState, aim: Vector2) -> Vector2:
+	var v := aim - s.pos
+	_dash_dir = v.normalized() if v.length() > 0.3 else s.face
+	_dash_t = Combat.RUSH_T
+	_dash_v = Combat.RUSH_LEN / Combat.RUSH_T
+	_dash_cd = maxf(_dash_cd, Combat.RUSH_T)
+	_rushed = true
+	s.face = _dash_dir
+	racs[me].dash()
+	return s.pos + _dash_dir * Combat.RUSH_LEN
 
 func swap_stance() -> void:
 	var s: PState = states[me]
@@ -2274,21 +2388,30 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 			if e.kind == Data.TENT and (fight == null or fight.kind != Data.TENT or e.pos.distance_squared_to(s.pos) < fight.pos.distance_squared_to(s.pos)):
 				fight = e
 	var fd := fight.pos.distance_to(s.pos) if fight != null else 99.0
-	s.atk = fight != null and fd < (3.4 if s.cls == "paladino" else 12.0)
+	s.atk = fight != null and fd < (3.4 if melee(s) else 12.0)
 	if fight != null:
 		s.aim = fight.pos
 	_bot_s -= d
 	if _bot_s <= 0.0:
 		_bot_s = 0.5
+		if s.hp < s.max_hp * 0.45 and s.can_drink():
+			drink()
 		for k in [2, 1, 0]:
 			var want := fd < 9.0
 			if s.cls == "white" and k < 2:
 				want = false
 				for o: PState in states.values():
 					want = want or o.downed or o.hp < o.max_hp * 0.65
+			if s.cls == "bardo" and k > 0:   # uma canção por vez: Marcha para fugir, Hino no resto
+				var weak := s.hp < s.max_hp * 0.65
+				want = want and (k == 2) == weak and not s.on("marcha" if weak else "hino")
 			if s.cls == "paladino" and s.mode == 1:
 				var low := s.hp < s.max_hp * 0.6
 				want = low if k == 1 else (want and not low and (k == 0 or fd < 3.5))
+			if s.can_move_ley(k):   # traz o círculo quando ficou para trás
+				want = want and s.pos.distance_to(s.ley_at) > 4.0
+			if s.is_rush(k):
+				want = fd < 6.0
 			if s.cls == "black" and k == 1 and (s.cast_kind > 0 or not (s.in_ley or fd > 6.5 or fmod(clock, 1.9) < 0.3)):
 				want = false
 			if want and s.can(k):
@@ -2349,9 +2472,9 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 		if o.downed and o != s:
 			goal = o.pos
 	if _boss != null and s.hp > s.max_hp * 0.35 and goal.distance_to(s.pos) > 6.0:
-		goal = _boss.pos + (s.pos - _boss.pos).normalized() * (3.0 if s.cls == "paladino" else 8.0)
+		goal = _boss.pos + (s.pos - _boss.pos).normalized() * (3.0 if melee(s) else 8.0)
 	if raid == 1 and fight != null and fight.kind == Data.TENT:
-		goal = fight.pos + (s.pos - fight.pos).normalized() * (2.5 if s.cls == "paladino" else 7.0)
+		goal = fight.pos + (s.pos - fight.pos).normalized() * (2.5 if melee(s) else 7.0)
 	if s.pos.distance_to(zone_c) > zone_r - 3.0:
 		goal = zone_c
 	if not world.sees(s.pos, goal, 0.36):
@@ -2360,7 +2483,7 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 	for e in foes:
 		var w := s.pos - e.pos
 		var l := w.length()
-		var keep := 2.6 if s.cls == "paladino" else 6.0
+		var keep := 2.6 if melee(s) else 6.0
 		if e.mode != IDLE and l < keep:
 			v += w / maxf(l, 0.1) * (keep - l) * (0.9 if e.mode == WIND else 0.35) + w.orthogonal().normalized() * 0.5
 	return v.limit_length(1.0)
@@ -2370,6 +2493,8 @@ func _bot_dir(s: PState, d: float) -> Vector2:
 var _fly: Array[Dictionary] = []
 
 func _process(d: float) -> void:
+	spot_t = maxf(0.0, spot_t - d)
+	_mid = clampf(Engine.get_physics_interpolation_fraction(), 0.0, 1.0)
 	if not is_host:
 		for id: int in _dead_ids.keys():
 			_dead_ids[id] -= d
@@ -2398,13 +2523,14 @@ func _process(d: float) -> void:
 		var s: PState = states[id]
 		var r: Raccoon = racs[id]
 		if id != me and not paused:
-			s.net_pos = world.inside(s.net_pos + s.vel * d, 0.0)
+			s.net_pos = world.resolve(s.net_pos + s.vel * d, 0.42)   # quem empurra uma parede não entra nela na tela dos outros
 			s.pos = s.pos.lerp(s.net_pos, 1.0 - exp(-14.0 * d))
 			if s.atk:
 				s.face = combat.aim_dir(s)
 			elif s.vel.length() > 0.5:
 				s.face = s.vel.normalized()
-		r.position = Vector3(s.pos.x, 0, s.pos.y)
+		s.eye = s.was.lerp(s.pos, _mid) if id == me and s.was != Vector2.INF and s.was.distance_squared_to(s.pos) < 4.0 else s.pos
+		r.position = Vector3(s.eye.x, 0, s.eye.y)
 		r.vel = Vector2.ZERO if (paused or over) else s.vel
 		r.speed = r.vel.length()
 		r.downed = s.downed and not r.dance
@@ -2412,6 +2538,8 @@ func _process(d: float) -> void:
 		r.set_night(world.night_k)
 		r.status(s.shield, combat.aura_r(s) if s.cls == "paladino" and (s.mode == 0 or s.on("consagra")) else 0.0, s.on("consagra"), s.cast > 0.0 and s.cls == "black")
 		r.stance(s.mode)
+		if s.on("danca") and not paused and randf() < 0.5:
+			fx.puffs(Vector3(s.pos.x, 0.5, s.pos.y), 1, Color("b06cff"), 0.9, 0.20, true)
 		if s.lv("w") > 0 and randf() < 0.22:
 			if s.el() == "raio":   # arma do trovão: estala na ponta, sem fumaça
 				fx.sparks(r.tip(), 1, 0.35)
@@ -2433,7 +2561,7 @@ func _process(d: float) -> void:
 	_draw_drops(d)
 	_draw_aim()
 	_draw_pois(d)
-	_fog.show_zone(zone_c, zone_r)
+	_fog.show_zone(zone_c, zone_r, Vector2(_cam_p.x, _cam_p.z))
 	var frac := 0.5 if night else clampf(clock / Data.DAY_LEN, 0.0, 1.0)
 	world.set_time(frac, night, 0.5 if day == Data.DAYS else 0.0, d)
 	if running and states.has(me):
@@ -2451,15 +2579,18 @@ func _move_cam(d: float) -> void:
 	var s: PState = states.get(me)
 	if s == null:
 		return
-	var goal := Vector3(s.pos.x + s.vel.x * 0.10, 0, s.pos.y + s.vel.y * 0.10)
+	var goal := Vector3(s.eye.x + s.vel.x * 0.10, 0, s.eye.y + s.vel.y * 0.10)
+	if lock != null:   # enquadra os dois
+		var v := (_shown(lock) - s.eye).limit_length(14.0) * 0.28
+		goal += Vector3(v.x, 0, v.y)
 	_cam_p = _cam_p.lerp(goal, 1.0 - exp(-7.0 * d))
 	_shake = maxf(0.0, _shake - d * 1.8)
 	var off := Vector3(randf_range(-1, 1), randf_range(-1, 1), 0) * _shake * _shake * 0.9
 	cam.position = _cam_p + Vector3(0, 17.5, 12.6) + off
 	cam.look_at(_cam_p + Vector3(0, 0.4, -0.6) + off * 0.5)
-	world.set_hero(Vector3(s.pos.x, 0.9, s.pos.y))
+	world.set_hero(Vector3(s.eye.x, 0.9, s.eye.y))
 
-const EL_COL := {"fogo": Color("ff8a2e"), "gelo": Color("8fdcff"), "raio": Color("ffe98a"), "lua": Color("b9c6ff"), "rosa": Color("ff9ecb"), "sede": Color("ff4d6a")}
+const EL_COL := {"fogo": Color("ff8a2e"), "gelo": Color("8fdcff"), "raio": Color("ffe98a"), "lua": Color("b9c6ff"), "rosa": Color("ff9ecb"), "sangue": Color("ff4d6a")}
 
 ## Só o desenho decide postura e passada, a partir do que a rede já manda (posição e humor).
 func _draw_ents(d: float) -> void:
@@ -2477,7 +2608,8 @@ func _draw_ents(d: float) -> void:
 		var sz := 1.0 if flat else 1.0 + sin(ms * 0.028 + e.id) * 0.12
 		if e.kind == Data.FIRE:
 			sz *= 3.0 if e.elite else 1.15
-		var at := Vector3(e.pos.x, e.h, e.pos.y)
+		var ep := _shown(e)
+		var at := Vector3(ep.x, e.h, ep.y)
 		var turn := Basis(Vector3.UP, e.yaw)
 		if e.kind == Data.HAMMER:   # roda no ar, cabo por cima da cabeça
 			sz = 1.0
@@ -2520,12 +2652,15 @@ func _draw_ents(d: float) -> void:
 		# Para onde olha: quem prepara o bote encara a presa; o resto olha para onde anda
 		var look := e.vel
 		var stare := e.mode == WIND or (crab and e.mode != IDLE and sp < 0.8) or (body in [Data.GUN, Data.B_GUN] and e.mode != IDLE)
-		if stare:
-			var best := 400.0
+		# Recuperando o fôlego, recua de frente para a presa: virar de costas e voltar a cada passo parecia tremor
+		var wary: bool = e.mode == CHASE and not stare and sp < float(def["speed"]) * 0.55 and not Data.is_boss(e.kind)
+		if stare or wary:
+			var best := 400.0 if stare else 20.0
 			for s: PState in states.values():
 				if not s.downed and s.pos.distance_squared_to(e.pos) < best:
 					best = s.pos.distance_squared_to(e.pos)
 					look = s.pos - e.pos
+					stare = true
 		var yaw := e.yaw
 		if look.length() > 0.3:
 			yaw = atan2(look.x, look.y)
@@ -2558,8 +2693,9 @@ func _draw_ents(d: float) -> void:
 		var reach := maxf(0.0, e.pose)
 		var tilt := (0.10 * e.move + reach * 0.20 - crouch * 0.10) if man else (reach * 0.12 + crouch * 0.10)
 		var basis := Basis(Vector3.UP, e.yaw) * Basis.from_euler(Vector3(tilt, 0, e.lean))
+		var ep := _shown(e)
 		basis = basis * Basis.from_scale(Vector3(1.0 + crouch * 0.07 - reach * 0.05, 1.0 - crouch * (0.10 if man else 0.20) + reach * 0.02, 1.0 - crouch * 0.05 + reach * 0.12) * size)
-		mm.set_instance_transform(i, Transform3D(basis, Vector3(e.pos.x, e.h, e.pos.y)))
+		mm.set_instance_transform(i, Transform3D(basis, Vector3(ep.x, lerpf(e.was_h, e.h, _mid) if is_host and e.was != Vector2.INF else e.h, ep.y)))
 		mm.set_instance_custom_data(i, Color(e.step, e.flash, clampf(e.move, 0.0, 1.0) + 2.0 * roundf(clampf(e.arm, 0.0, 1.0) * 15.0), -1.0 if e.stun > 0.0 or e.slow > 0.0 else (1.0 if e.burn_t > 0.0 else 0.0)))
 	for k: int in _mms:
 		_mms[k].visible_instance_count = int(n.get(k, 0))
@@ -2603,6 +2739,8 @@ func _draw_drops(d: float) -> void:
 # ── Classes: mira, pedido de skill e o que aparece na tela ──────────────────
 
 func _aim(s: PState) -> Vector2:
+	if lock != null:
+		return lock.pos
 	if Pad.on:   # analógico direito mira na mão; solto, mira sozinho
 		var st := _right_stick()
 		return s.pos + st * 11.0 if st != Vector2.ZERO else auto_aim(s)
@@ -2621,19 +2759,163 @@ func _right_stick() -> Vector2:
 var _prey: Ent = null
 
 func auto_aim(s: PState) -> Vector2:
-	var e := _near_foe(s, 6.0 if s.cls == "paladino" else 14.0)
+	if lock != null:
+		return lock.pos
+	var e := _near_foe(s, 6.0 if melee(s) else 14.0)
 	return e.pos if e != null else s.pos + s.face * 7.0
 
 ## Mira sozinha, no toque e no controle: a skill vai em quem estiver mais perto, a cura em quem estiver pior.
 func auto_pick(s: PState, k: int) -> Vector2:
+	if s.is_rush(k):
+		return _step_pick(s)
 	if s.cls + str(s.slot(k)) == "paladino4":   # cura quem estiver pior, você ou um amigo
 		var worst := s
 		for o in alive():
 			if o.pos.distance_to(s.pos) < 13.5 and o.hp / o.max_hp < worst.hp / worst.max_hp:
 				worst = o
 		return worst.pos
-	var e := _near_foe(s, 13.0)
+	var e := lock if lock != null else _near_foe(s, 13.0)
 	return e.pos if e != null else s.pos + s.face * 7.0
+
+# ── Trava de alvo e ataque automático ───────────────────────────────────────
+
+const LOCK_IN := 17.0    # até onde dá para travar, e onde ela se solta
+const LOCK_OUT := 21.0
+var lock: Ent = null     # quem está travado: a mira, as skills e o olhar vão nele
+var _flick := true
+var _auto_e: Ent = null
+
+func _lockable(s: PState, e: Ent, far: float) -> bool:
+	return not (e.dead or e.gone or e.away) and e.pos.distance_to(s.pos) - e.r < far
+
+func _set_lock(e: Ent) -> void:
+	if e != null and e != lock:
+		aiming = -1
+		Sfx.play("click", -8.0, 1.5)
+	lock = e
+
+func toggle_lock() -> void:
+	var s: PState = states.get(me)
+	if s == null or not Meta.lock:
+		return
+	if lock != null:
+		lock = null
+		Sfx.play("click", -10.0, 0.9)
+		return
+	if s.downed:
+		return
+	# Com o mouse, quem está perto dele; no controle, quem está para onde ele olha; no toque, o mais perto
+	var mouse := not Pad.on and hud.touch == null
+	var m := _aim(s) if mouse else s.pos
+	var best: Ent = null
+	var bd := INF
+	for e in foes:
+		if not _lockable(s, e, LOCK_IN):
+			continue
+		var q := e.pos.distance_to(m) - e.r + (3.0 if e.mode == IDLE and not mouse else 0.0)
+		if Pad.on:
+			q += absf(s.face.angle_to(e.pos - s.pos)) * 2.0
+		if q < bd:
+			bd = q
+			best = e
+	if best == null:
+		Sfx.play("deny", -10.0, 1.0, 150)
+	_set_lock(best)
+
+## Encostar o dedo num bicho trava nele.
+func lock_tap(p: Vector2) -> void:
+	var s: PState = states[me]
+	var best: Ent = null
+	var bd := 75.0
+	for e in foes:
+		if Meta.lock and not s.downed and _lockable(s, e, LOCK_IN):
+			var q := cam.unproject_position(Vector3(e.pos.x, e.h + 0.7, e.pos.y)).distance_to(p)
+			if q < bd:
+				bd = q
+				best = e
+	if best != null:
+		_set_lock(best)
+
+## Passa para o vizinho, girando em volta de você: 1 ou -1.
+func _lock_turn(way: int) -> void:
+	var s: PState = states[me]
+	var from := (lock.pos - s.pos).angle()
+	var best: Ent = null
+	var bd := INF
+	for e in foes:
+		if e != lock and _lockable(s, e, LOCK_IN):
+			var a := fposmod(((e.pos - s.pos).angle() - from) * way, TAU)
+			if a < bd:
+				bd = a
+				best = e
+	if best != null:
+		_set_lock(best)
+
+## Analógico direito: passa para quem estiver naquele lado do alvo de agora.
+func _lock_push(v: Vector2) -> void:
+	var s: PState = states[me]
+	var best: Ent = null
+	var bd := INF
+	for e in foes:
+		if e != lock and _lockable(s, e, LOCK_IN):
+			var to := e.pos - lock.pos
+			var a := absf(v.angle_to(to))
+			if a < 1.1 and to.length() + a * 5.0 < bd:
+				bd = to.length() + a * 5.0
+				best = e
+	if best != null:
+		_set_lock(best)
+
+func _tick_lock(s: PState) -> void:
+	if lock == null:
+		return
+	if not Meta.lock or s.downed or (by_id.get(lock.id) == lock and not lock.gone and not _lockable(s, lock, LOCK_OUT)):
+		lock = null
+		return
+	if by_id.get(lock.id) != lock or lock.dead or lock.gone:   # caiu ou sumiu: segue em quem estiver brigando por perto
+		var at := lock.pos
+		var best: Ent = null
+		for e in foes:
+			if (e.mode != IDLE or Data.is_boss(e.kind)) and _lockable(s, e, 11.0) and (best == null or e.pos.distance_squared_to(at) < best.pos.distance_squared_to(at)):
+				best = e
+		lock = best
+		return
+	if Input.is_action_just_pressed("lock_next"):
+		_lock_turn(1)
+	elif Input.is_action_just_pressed("lock_prev"):
+		_lock_turn(-1)
+	if Pad.on:
+		var st := _right_stick()
+		if st == Vector2.ZERO:
+			_flick = true
+		elif _flick and st.length() > 0.6:
+			_flick = false
+			_lock_push(st)
+
+## Quem o ataque automático acerta agora. Não acorda quem dorme: para isso, ataque você.
+func _auto_prey(s: PState) -> Ent:
+	if not Meta.auto_atk or s.downed or aiming >= 0 or hud.busy() or Net.bot:
+		return null
+	if s.cls == "black" and s.vel.length() > 1.2 and not s.in_ley:   # andando ele não conjura
+		return null
+	var far := 11.0
+	if melee(s):
+		far = (combat.blade_r(s, 0) if s.cls == "paladino" else combat.stab_r(s, 0)) - 0.15
+	if _auto_e != null:   # folga para não ligar e desligar na beirada
+		far += 0.7
+	var best: Ent = null
+	var bd := far
+	for e in foes:
+		if (e.mode == IDLE and not Data.is_boss(e.kind)) or not _lockable(s, e, far) or (lock != null and e != lock):
+			continue
+		var q := e.pos.distance_to(s.pos) - e.r - (1.2 if e == _auto_e else 0.0)
+		if q < bd and (melee(s) or world.sees(s.pos, e.pos)):
+			bd = q
+			best = e
+	return best
+
+static func melee(s: PState) -> bool:
+	return s.cls in ["paladino", "assassina"]
 
 ## O mais perto, com preferência por quem já está brigando. Só troca de alvo se outro estiver bem mais perto.
 func _near_foe(s: PState, far: float) -> Ent:
@@ -2651,11 +2933,22 @@ func _near_foe(s: PState, far: float) -> Ent:
 
 func skill(k: int, aim: Vector2) -> void:
 	var s: PState = states[me]
+	if s.is_rush(k) and _dash_t > 0.0 and _dash_v > 21.0:
+		_again = true
+		return
 	if not s.can(k) or (s.cls + str(s.slot(k)) == "paladino4" and combat.heal_target(s, aim) == null):
 		hud.deny(k)
 		if s.short_of_life(k):
 			fx.word(s.pos, "Pouca vida!", Color("ff8f80"))
 		return
+	if s.can_move_ley(k) and s.pos.distance_to(s.ley_at) < Combat.LEY_STEP:
+		hud.deny(k)
+		fx.word(s.pos, "Já está aqui!", Color("d9c2ff"))
+		return
+	if s.is_rush(k):
+		aim = _rush(s, aim)
+		if not is_host:   # adianta a recarga; a do anfitrião chega logo
+			s.scd[0] = float(s.skills()[0]["cd"]) * s.cd_k()
 	_skill.rpc_id(1, k, aim)
 
 @rpc("any_peer", "call_local", "reliable")
@@ -2679,6 +2972,7 @@ func _stance() -> void:
 func _thud(k: float) -> void:
 	_shake = maxf(_shake, k)
 
+var _ley_ring: Dictionary = {}   # de quem é -> desenho do círculo no chão
 var _flying: Dictionary = {}   # quem lançou -> som da Fireball no ar, que se cala quando ela estoura
 
 func _on_act(id: int, what: String, v: Vector2, r: float) -> void:
@@ -2697,6 +2991,53 @@ func _on_act(id: int, what: String, v: Vector2, r: float) -> void:
 			Sfx.play("sword", (-4.0 if n == 2 else -7.0) + loud, 0.78 if n == 2 else 1.0)
 			if n == 2 and id == me:
 				get_tree().create_timer(time * Combat.SWING_HIT).timeout.connect(_thud.bind(0.32))
+		"adaga0", "adaga1", "adaga2", "adaga3":
+			var n := int(what.right(1))
+			var time := maxf(combat.swing_time(s, n), 0.16)
+			var c: Color = EL_COL.get(s.el(), Color("ffb3cf")) if not s.on("danca") else Color("c98bff")
+			rc.swing(what, v, time)
+			fx.slash(rc, r, v, c, time, -1.0 if n == 1 or n == 2 else 1.0, false)
+			if n == 3:
+				fx.slash(rc, r, v, c, time, -1.0, false)
+			Sfx.play("sword", (-6.0 if n == 3 else -10.0) + loud, 1.15 if n == 3 else 1.5)
+		"passo", "passo_eco":
+			var dir := Vector2.from_angle(r)
+			var path := combat.rush_path(v, dir)
+			var way := path[16] - v
+			var ln := way.length()
+			var c: Color = EL_COL.get(s.el(), Color("ff7fa6"))
+			if ln > 0.5:
+				fx.streak(v, way / ln, ln + 1.0, c, 0.42)
+			for k in 6:
+				var q := path[k * 3]
+				fx.puffs(Vector3(q.x, 0.7, q.y), 2, c, 1.6, 0.17, true)
+			Sfx.play("sword", -5.0 + loud, 1.75 if what == "passo" else 2.0)
+			if what == "passo":
+				if id != me:
+					rc.dash()
+				rc.swing("adaga3", dir, 0.34)
+				Sfx.play("attack", -7.0 + loud, 1.25)
+		"passo_volta":
+			s.scd[0] = 0.0
+			fx.ring(v, 1.6, Color("ffd75e"), 0, 0.35)
+			fx.puffs(Vector3(v.x, 0.8, v.y), 8, Color("ffd75e"), 4.5, 0.2, true)
+			if id == me:
+				hud.pop(0)
+				Sfx.play("clank", -9.0, 1.8)
+		"rajada":
+			var n := combat.flurry_n(s)
+			rc.swing("adaga3", v - p, 0.4)
+			fx.flurry(v, r, EL_COL.get(s.el(), Color("ffc2d8")), n, 0.12, Combat.FLURRY_GAP)
+			for k in n:
+				get_tree().create_timer(0.12 + Combat.FLURRY_GAP * k).timeout.connect(func() -> void:
+					Sfx.play("sword", (-3.0 if k == n - 1 else -9.0) + loud, 1.0 if k == n - 1 else randf_range(1.4, 1.8)))
+			get_tree().create_timer(0.12 + Combat.FLURRY_GAP * (n - 1)).timeout.connect(_thud.bind(0.30 if id == me else 0.15))
+		"danca":
+			rc.swing("ergue", s.face, 0.45)
+			fx.ring(p, 2.8, Color("c98bff"), 0, 0.6)
+			fx.pillar(p, 1.0, Color("b06cff"))
+			fx.puffs(Vector3(p.x, 0.8, p.y), 20, Color("b06cff"), 4.0, 0.24, true)
+			Sfx.play("shield", -5.0 + loud, 0.7)
 		"postura":
 			s.mode = int(v.x)
 			var c := Color("ffc24d") if s.mode == 1 else Color("8fc4ff")
@@ -2726,7 +3067,7 @@ func _on_act(id: int, what: String, v: Vector2, r: float) -> void:
 			for o: Vector2 in [Vector2(0, -0.76), Vector2(-0.5, -0.3), Vector2(0.5, -0.3), Vector2(0, 0.76)]:   # colunas nas pontas da cruz
 				fx.pillar(p + o * r, 0.32 + 0.12 * n, Color("ffe58a"))
 			fx.puffs(Vector3(p.x, 0.4, p.y), 10 + 6 * n, Color("ffe58a"), 5.0 + 3.0 * n, 0.26, true)
-			fx.word(p, "-%d" % roundi(s.max_hp * Data.CROSS_LIFE), Color("ff8f80"))
+			fx.word(p, "-%d" % roundi(s.max_hp * s.cross_life()), Color("ff8f80"))
 			_shake = maxf(_shake, (0.24 + 0.12 * n) * (1.0 if id == me else 0.5))
 			Sfx.play("explode", -12.0 + 2.0 * n + loud, 1.75 - 0.25 * n)
 		"flecha":
@@ -2761,8 +3102,14 @@ func _on_act(id: int, what: String, v: Vector2, r: float) -> void:
 				Sfx.play("ice" if s.el() == "gelo" else "boom", -5.0, 1.0, 60)
 		"onda":
 			Sfx.play("fireball", -9.0 + loud, 1.4)
-		"lua":
-			fx.puffs(Vector3(v.x, 1.0, v.y), 5, Color("c9d4ff"), 1.8, 0.16, true)
+		"pocao":
+			rc.sip()
+			fx.puffs(Vector3(s.pos.x, 0.9, s.pos.y), 14, Color("8dff9c"), 2.4, 0.17, true)
+			fx.word(s.pos, "+%d" % roundi(r), Color("9dff8a"))
+			Sfx.play("heal", -4.0 + loud, 1.15)
+		"frasco":
+			if id == me:
+				hud.pot_back(int(r))
 		"relampago":
 			fx.pillar(v, 0.45, Color("e6dcff"))
 			fx.ring(v, r, Color("cbb8ff"), 0, 0.35)
@@ -2844,9 +3191,18 @@ func _on_act(id: int, what: String, v: Vector2, r: float) -> void:
 			Sfx.hush(_flying.get(id))
 			Sfx.play("estouro", -3.0)
 		"ley":
-			fx.ring(v, 3.4, Color("b48cff"), 3, r)
+			s.ley_at = v
+			_ley_ring[id] = fx.ring(v, 3.4, Color("b48cff"), 3, r)
 			fx.pillar(v, 1.4, Color("b48cff"))
 			Sfx.play("ley", -3.0 + loud)
+		"ley_move":   # o círculo antigo some e reaparece embaixo do mago
+			s.ley_at = v
+			s.ley_t = 0.0
+			if _ley_ring.has(id):
+				_ley_ring[id]["t"] = _ley_ring[id]["l"]
+			_ley_ring[id] = fx.ring(v, 3.4, Color("b48cff"), 3, r)
+			fx.pillar(v, 1.4, Color("d9c2ff"))
+			Sfx.play("ley", -5.0 + loud, 1.25)
 
 # ── Mira: a tecla mostra onde vai cair, o clique confirma ───────────────────
 
@@ -2860,14 +3216,14 @@ func _press_skill(k: int, s: PState) -> void:
 	var sk: Dictionary = s.skills()[k]
 	if not sk.has("aim"):
 		aiming = -1
-		skill(k, s.aim)
+		skill(k, _step_aim(s) if s.is_rush(k) else s.aim)
 	elif aiming == k:   # a mesma tecla de novo solta na hora, para quem prefere o teclado
 		aiming = -1
 		skill(k, s.aim)
 	elif not s.can(k):
 		hud.deny(k)
-	elif Pad.on:
-		skill(k, s.aim if _right_stick() != Vector2.ZERO else auto_pick(s, k))
+	elif Pad.on or lock != null:   # com a trava, a skill sai direto no alvo
+		skill(k, s.aim if lock == null and _right_stick() != Vector2.ZERO else auto_pick(s, k))
 	else:
 		aiming = k
 		Sfx.play("click", -10.0, 1.3)

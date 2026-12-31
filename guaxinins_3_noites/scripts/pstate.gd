@@ -9,6 +9,8 @@ var color := 0
 var meta: Dictionary = {}
 var pos := Vector2.ZERO
 var net_pos := Vector2.ZERO
+var was := Vector2.INF          # posição no passo anterior
+var eye := Vector2.ZERO         # onde aparece na tela, entre um passo e outro
 var pos_n := 0
 var vel := Vector2.ZERO
 var face := Vector2(0, 1)
@@ -26,10 +28,12 @@ var offer: Array = []
 var gate := -1                  # por onde entra hoje
 var second_day := 0             # dia em que o Segundo Fôlego foi gasto
 var cls := "paladino"
+var skin: Array = []            # visual (ver Data.SKIN)
 var gauge := 0.0
 var shield := 0.0
 var shield_t := 0.0
-var buff := {"hino": 0.0, "marcha": 0.0, "guarda": 0.0, "regen": 0.0, "consagra": 0.0}   # segundos restantes
+var buff := {"hino": 0.0, "marcha": 0.0, "guarda": 0.0, "regen": 0.0, "consagra": 0.0, "danca": 0.0, "pocao": 0.0}   # segundos restantes
+var song_by := {}               # canção -> quem está cantando para você (só o anfitrião sabe)
 var scd := [0.0, 0.0, 0.0, 0.0, 0.0, 0.0]   # recarga das skills (3 por postura)
 var mode := 0                   # Paladino: 0 defesa, 1 ataque
 var mode_cd := 0.0
@@ -46,9 +50,11 @@ var atk_t := 0.0                # um clique rápido vale mesmo entre duas atuali
 var aim := Vector2.ZERO
 var cast_at := Vector2.ZERO
 var in_ley := false
+var ley_t := 0.0                # segundos em que ainda dá para trazer as Ley Lines até você (0: já usou)
+var ley_at := Vector2.ZERO
 var aura_acc := 0.0
 var guard := 0.0
-var leech := 0.0                # quanto ainda dá para roubar de vida agora
+var pots := Data.POTS           # poções que ainda tem
 
 var might := 1.0
 var haste := 1.0
@@ -87,12 +93,15 @@ func fits(id: String) -> bool:
 	var slot := Data.slot_of(id)
 	return slot == "" or lv(id) > 0 or not full(slot)
 
-## Vida roubada nos golpes: todas as fontes dividem o mesmo teto.
-func drink(v: float) -> void:
-	v = minf(minf(v, leech), max_hp - hp)
-	if v > 0.0 and not downed:
-		leech -= v
-		hp += v
+func max_pots() -> int:
+	return Data.POTS + lv("cantil")
+
+## Quanto da vida máxima cada poção devolve.
+func pot_heal() -> float:
+	return minf(Data.POT_HEAL + 0.04 * it("canudo"), Data.POT_HEAL_MAX)
+
+func can_drink() -> bool:
+	return not downed and pots > 0 and not on("pocao") and hp < max_hp - 1.0
 
 func it(item: String) -> int:
 	return int(items.get(item, 0))
@@ -109,9 +118,22 @@ func slot(k: int) -> int:
 
 ## A Cruz Magna se paga com vida: sem o bastante para as três ondas, ela não sai.
 func short_of_life(k: int) -> bool:
-	return cls == "paladino" and slot(k) == 5 and hp <= max_hp * Data.CROSS_LIFE * 3.0
+	return cls == "paladino" and slot(k) == 5 and hp <= max_hp * cross_life() * 3.0
+
+func cross_life() -> float:
+	return Data.CROSS_LIFE_RED if el() == "sangue" else Data.CROSS_LIFE
+
+## As Ley Lines estão no chão e ainda não foram reposicionadas.
+func can_move_ley(k: int) -> bool:
+	return cls == "black" and k == 2 and ley_t > 0.0 and not downed
+
+## O Passo Mortal: quem o usa se move na própria tela, sem esperar o anfitrião.
+func is_rush(k: int) -> bool:
+	return cls == "assassina" and k == 0
 
 func can(k: int) -> bool:
+	if can_move_ley(k):
+		return true
 	return not downed and not short_of_life(k) and float(scd[slot(k)]) <= 0.0 and gauge >= float(skills()[k]["cost"])
 
 func on(b: String) -> bool:
@@ -121,13 +143,13 @@ func cd_k() -> float:
 	return pow(0.75, lv("ponteiro"))
 
 func dmg_k() -> float:
-	return might * (1.25 if on("hino") else 1.0)
+	return might * (Data.HYMN_DMG if on("hino") else 1.0) * (1.0 + Data.RAGE * (1.0 - clampf(hp / max_hp, 0.0, 1.0)) if el() == "sangue" else 1.0)
 
 func haste_k() -> float:
-	return haste * (1.15 if on("hino") else 1.0)
+	return haste * (Data.HYMN_HASTE if on("hino") else 1.0) * (1.3 if on("danca") else 1.0)
 
 func move_k() -> float:
-	return speed * (1.3 if on("marcha") else 1.0) * (1.07 if mode == 1 else 1.0)
+	return speed * (1.3 if on("marcha") else 1.0) * (1.15 if on("danca") else 1.0) * (1.07 if mode == 1 else 1.0) * (Data.POT_WALK if on("pocao") else 1.0)
 
 func recompute(team_might: int, embers: Array) -> void:
 	might = (1.0 + 0.18 * lv("forca") + 0.05 * int(meta.get("dano", 0)) + 0.09 * it("garfo") + 0.40 * it("coroa") + 0.35 * lv("furia")) \

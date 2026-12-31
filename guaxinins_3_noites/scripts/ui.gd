@@ -8,7 +8,7 @@ const SUN := Color("ffc53d")
 const LEAF := Color("6fd07a")
 static var _font: SystemFont
 static var touch := OS.has_feature("mobile") or "--toque" in OS.get_cmdline_user_args()
-const TAP := [["WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   M mapa", "Ataque e skills: toque para mirar sozinho, arraste para mirar você"], ["   ·   C trocar postura", ""], ["Mire e clique", "Arraste para mirar e solte"], ["Clique para", "Segure o ataque para"], ["na direção do mouse", "na direção da mira"], ["o amigo que estiver debaixo do mouse", "o amigo mais ferido por perto"],
+const TAP := [["WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   V poção   ·   Tab travar alvo   ·   M mapa", "Ataque e skills: toque para mirar sozinho, arraste para mirar você"], ["   ·   C trocar postura", ""], ["Mire e clique", "Arraste para mirar e solte"], ["Clique para", "Segure o ataque para"], ["na direção do mouse", "na direção da mira"], ["o amigo que estiver debaixo do mouse", "o amigo mais ferido por perto"],
 	["perto do mouse", "perto da mira"], ["no mouse", "na mira"], ["Clique num número ou aperte 1 a 8", "Toque num número"], ["M fecha. O jogo não para!", "Toque para fechar. O jogo não para!"], ["[E] ", ""], ["Clique ou aperte 1, 2, 3", "Toque numa carta"], ["Troca de postura com C", "Troca de postura"], ["[Q] ", ""], ["[R] ", ""], ["[F] ", ""]]
 
 ## No celular, os textos falam de dedo e não de mouse.
@@ -31,12 +31,33 @@ static func inset() -> float:
 const LOOKS := ["Leve", "Médio", "Bonito"]
 ## Botão que troca a qualidade da imagem (só no celular).
 static func graphics(width: float, changed: Callable) -> Button:
-	var b: Button
-	b = button("Gráficos: %s" % LOOKS[Meta.look], Color("6fc3ff"), func() -> void:
+	var b := button("Gráficos: %s" % LOOKS[Meta.look], Color("6fc3ff"), Callable(), width)
+	b.pressed.connect(func() -> void:   # ligado depois: antes de existir, a função guardaria um botão vazio
 		Meta.look = (Meta.look + 1) % 3
 		Meta.save()
 		b.text = "Gráficos: %s" % LOOKS[Meta.look]
-		changed.call(), width)
+		changed.call())
+	return b
+
+## 30 quadros dão metade do trabalho ao celular: esquenta e gasta menos. Quem aplica é Main._pace.
+static func frames(width: float) -> Button:
+	var name := func() -> String: return "Quadros: %s" % ("60  ·  mais liso" if Meta.fps == 60 else "30  ·  esquenta menos")
+	var b := button(name.call(), Color("6fc3ff"), Callable(), width)
+	b.pressed.connect(func() -> void:
+		Meta.fps = 30 if Meta.fps == 60 else 60
+		Meta.save()
+		b.text = name.call())
+	return b
+
+## Liga e desliga uma opção de controle.
+const TOGGLES := {"auto_atk": "Ataque automático", "lock": "Trava de alvo"}
+static func toggle(which: String, width: float) -> Button:
+	var name := func() -> String: return "%s: %s" % [TOGGLES[which], "ligado" if which == "auto_atk" and Meta.get(which) else ("ligada" if Meta.get(which) else ("desligado" if which == "auto_atk" else "desligada"))]
+	var b := button(name.call(), Color("6fc3ff"), Callable(), width)
+	b.pressed.connect(func() -> void:
+		Meta.set(which, not Meta.get(which))
+		Meta.save()
+		b.text = name.call())
 	return b
 
 static func font() -> Font:
@@ -106,7 +127,8 @@ static func button(text: String, col: Color, cb: Callable, width := 300.0) -> Bu
 		b.add_theme_color_override(st, INK)
 	b.add_theme_color_override("font_disabled_color", Color(1, 1, 1, 0.45))
 	b.pressed.connect(func() -> void: Sfx.play("click", -6.0))
-	b.pressed.connect(cb)
+	if cb.is_valid():
+		b.pressed.connect(cb)
 	return b
 
 ## Desenhinho de cada upgrade.
@@ -130,7 +152,9 @@ class Icon extends Control:
 				gem = Data.WEAPONS[cl][int(id.right(1)) - 1]
 				c = gem["cor"]
 				base = cl + "arma"
-		if id == "postura1":
+		if id == "pocao":
+			c = Color("7be07f")
+		elif id == "postura1":
 			c = Color("ffb03d")
 		elif id == "postura0":
 			c = Color("6fa8ff")
@@ -235,6 +259,41 @@ class Icon extends Control:
 				draw_circle(Vector2(7, 7), 12, Color("4a332e"))
 				draw_circle(Vector2(4, 5), 2.6, Color("ff8a2e"))
 				draw_circle(Vector2(11, 10), 3.2, Color("ff8a2e"))
+			"assassinaarma":
+				for q: float in [-1.0, 1.0]:
+					draw_line(Vector2(-11 * q, 14), Vector2(10 * q, -14), i, 9, true)
+					draw_line(Vector2(-3 * q, 4), Vector2(9 * q, -13), Color("eef4ff"), 5, true)
+					draw_line(Vector2(-10 * q, 2), Vector2(-1 * q, 9), Color("ffcf4d"), 4, true)
+			"assassina0":   # adaga em disparada
+				for n in 3:
+					draw_line(Vector2(-19 + n * 3, -9 + n * 9), Vector2(-7 + n * 2, -9 + n * 9), i, 3.5, true)
+				draw_colored_polygon(PackedVector2Array([Vector2(-5, -10), Vector2(8, -10), Vector2(21, 0), Vector2(8, 10), Vector2(-5, 10), Vector2(2, 0)]), i)
+				draw_colored_polygon(PackedVector2Array([Vector2(1, -6), Vector2(7, -6), Vector2(15, 0), Vector2(7, 6), Vector2(1, 6), Vector2(6, 0)]), w)
+			"assassina1":   # cortes que cruzam o círculo
+				draw_arc(Vector2.ZERO, 19, 0, TAU, 32, i, 3, true)
+				for n in 4:
+					var a := 0.35 + n * 0.8
+					var v := Vector2.from_angle(a) * 18
+					var o := v.orthogonal().normalized() * (n * 4.0 - 6.0)
+					draw_line(o - v, o + v, i, 6, true)
+					draw_line(o - v * 0.85, o + v * 0.85, w, 2.6, true)
+			"assassina2":   # lua e duas lâminas
+				draw_circle(Vector2(-2, 0), 17, Color("5b2fb0"))
+				draw_circle(Vector2(5, -4), 13.5, c.lightened(0.22))
+				for q: float in [-1.0, 1.0]:
+					draw_line(Vector2(4 - 5 * q, 9), Vector2(4 + 6 * q, -12), i, 4.5, true)
+			"pocao", "cantil":
+				for q: Array in [[i, 3.5], [Color("e8fbff"), 0.0]]:
+					var o: float = q[1]
+					draw_circle(Vector2(0, 6), 11.5 + o, q[0])
+					draw_rect(Rect2(-4.5 - o, -13 - o, 9 + o * 2, 12 + o * 2), q[0])
+				var liquid := PackedVector2Array()
+				for n in 15:
+					liquid.append(Vector2(0, 6) + Vector2.from_angle(PI * n / 14.0) * 9.5)
+				draw_colored_polygon(liquid, Color("2fb552"))
+				draw_circle(Vector2(-4, 10), 2.0, w)
+				draw_rect(Rect2(-6, -20, 12, 6), i)
+				draw_rect(Rect2(-4, -18.5, 8, 4), Color("b9743c"))
 			"forca":
 				for n in 3:
 					var o := Vector2(-9 + n * 9, 0)
@@ -303,7 +362,7 @@ class Icon extends Control:
 					draw_line(o - v, o + v, c, 2.6, true)
 			"raio":
 				draw_polyline(PackedVector2Array([o + Vector2(3, -9), o + Vector2(-4, 1), o + Vector2(4, 0), o + Vector2(-3, 9)]), c, 3.4, true)
-			"sede":
+			"sangue":
 				draw_circle(o + Vector2(0, 3), 6, c)
 				draw_colored_polygon(PackedVector2Array([o + Vector2(0, -10), o + Vector2(5.4, 0.5), o + Vector2(-5.4, 0.5)]), c)
 			"lua":

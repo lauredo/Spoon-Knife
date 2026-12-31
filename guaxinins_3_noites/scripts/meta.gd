@@ -8,12 +8,16 @@ var levels: Dictionary = {}
 var player_name := "Guaxinim"
 var best_day := 0
 var cls := "paladino"
+var skins: Dictionary = {}    # classe -> visual (ver Data.SKIN)
 var map := "parque"           # último mapa escolhido ("" = sortear)
 var wins := 0
 var stage := 0                # quantos mapas já venceu: libera o seguinte
 var vol_music := 0.7
 var vol_sfx := 0.8
 var look := 1                 # imagem no celular: 0 leve, 1 médio, 2 bonito
+var auto_atk := OS.has_feature("mobile") or "--toque" in OS.get_cmdline_user_args()   # ataca sozinho quem chega perto: no celular já vem ligado
+var lock := true              # trava de alvo disponível
+var fps := 60                 # celular: 60 mais liso, 30 esquenta menos
 
 func _ready() -> void:
 	var forced := ""
@@ -32,6 +36,8 @@ func _ready() -> void:
 		cls = str(c.get_value("toca", "cls", "paladino"))
 		if not Data.CLASSES.has(cls):
 			cls = "paladino"
+		for id: String in Data.CLASS_IDS:
+			skins[id] = Data.skin(c.get_value("visual", id, []))
 		map = str(c.get_value("toca", "map", "parque"))
 		if map != "" and not Data.MAPS.has(map):
 			map = "parque"
@@ -43,6 +49,9 @@ func _ready() -> void:
 		vol_music = clampf(float(c.get_value("som", "musica", 0.7)), 0.0, 1.0)
 		vol_sfx = clampf(float(c.get_value("som", "efeitos", 0.8)), 0.0, 1.0)
 		look = clampi(int(c.get_value("som", "imagem", 1)), 0, 2)
+		fps = 30 if int(c.get_value("som", "quadros", 60)) == 30 else 60
+		auto_atk = bool(c.get_value("controles", "ataque_auto", auto_atk))
+		lock = bool(c.get_value("controles", "trava", true))
 		for id: String in Data.META:
 			levels[id] = clampi(int(c.get_value("ups", id, 0)), 0, int(Data.META[id]["max"]))
 	if forced != "":
@@ -63,9 +72,17 @@ func save() -> void:
 	c.set_value("som", "musica", vol_music)
 	c.set_value("som", "efeitos", vol_sfx)
 	c.set_value("som", "imagem", look)
+	c.set_value("som", "quadros", fps)
+	c.set_value("controles", "ataque_auto", auto_atk)
+	c.set_value("controles", "trava", lock)
+	for id: String in skins:
+		c.set_value("visual", id, skins[id])
 	for id: String in levels:
 		c.set_value("ups", id, levels[id])
 	c.save(path)
+
+func skin(id: String) -> Array:
+	return Data.skin(skins.get(id, []))
 
 ## Os vencidos e o próximo da fila.
 func open_maps() -> Array:

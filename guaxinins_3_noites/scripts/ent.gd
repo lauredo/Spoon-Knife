@@ -42,6 +42,7 @@ var from := Vector2.ZERO
 var to := Vector2.ZERO
 var hit: Dictionary = {}
 var acc := Vector2.ZERO   # faca que volta
+var volley := {}          # flechas do mesmo disparo dividem este: só a primeira que acerta rende Ritmo
 var el := ""              # elemento da arma que atirou
 # chefe
 var mode := 0
@@ -52,6 +53,8 @@ var timer := 0.0
 var count := 0
 var way := Vector2.INF    # próximo passo quando há parede no caminho
 # desenho
+var was := Vector2.INF    # onde estava no passo anterior do anfitrião (ver Game._shown)
+var was_h := 0.0
 var step := 0.0           # fase da passada (0..TAU)
 var move := 0.0           # 0 parado, 1 correndo
 var pose := 0.0           # -1 agachado, +1 esticado no bote

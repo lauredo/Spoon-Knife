@@ -29,7 +29,7 @@ func _ready() -> void:
 	_cli()
 
 func _keys() -> void:
-	var map := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN], "dash": [KEY_SPACE, KEY_SHIFT], "use": [KEY_E], "skill0": [KEY_Q], "skill1": [KEY_R], "skill2": [KEY_F], "stance": [KEY_C], "map": [KEY_M, KEY_TAB]}
+	var map := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "up": [KEY_W, KEY_UP], "down": [KEY_S, KEY_DOWN], "dash": [KEY_SPACE, KEY_SHIFT], "use": [KEY_E], "potion": [KEY_V], "lock": [KEY_TAB], "skill0": [KEY_Q], "skill1": [KEY_R], "skill2": [KEY_F], "stance": [KEY_C], "map": [KEY_M]}
 	var axis := {"left": [JOY_AXIS_LEFT_X, -1.0], "right": [JOY_AXIS_LEFT_X, 1.0], "up": [JOY_AXIS_LEFT_Y, -1.0], "down": [JOY_AXIS_LEFT_Y, 1.0]}
 	for a: String in map:
 		InputMap.add_action(a, 0.25)
@@ -74,11 +74,26 @@ func _keys() -> void:
 		var mb := InputEventMouseButton.new()
 		mb.button_index = q[1]
 		InputMap.action_add_event(q[0], mb)
+	for q: Array in [["lock_next", MOUSE_BUTTON_WHEEL_DOWN], ["lock_prev", MOUSE_BUTTON_WHEEL_UP], ["lock", MOUSE_BUTTON_MIDDLE]]:
+		if not InputMap.has_action(q[0]):
+			InputMap.add_action(q[0], 0.4)
+		var mw := InputEventMouseButton.new()
+		mw.button_index = q[1]
+		InputMap.action_add_event(q[0], mw)
+	var r3 := InputEventJoypadButton.new()
+	r3.device = -1
+	r3.button_index = JOY_BUTTON_RIGHT_STICK
+	InputMap.action_add_event("lock", r3)
 	var rt := InputEventJoypadMotion.new()
 	rt.device = -1
 	rt.axis = JOY_AXIS_TRIGGER_RIGHT
 	rt.axis_value = 1.0
 	InputMap.action_add_event("attack", rt)
+	var lt := InputEventJoypadMotion.new()
+	lt.device = -1
+	lt.axis = JOY_AXIS_TRIGGER_LEFT
+	lt.axis_value = 1.0
+	InputMap.action_add_event("potion", lt)
 
 # ── Palco do menu ───────────────────────────────────────────────────────────
 
@@ -103,7 +118,14 @@ func _build_stage() -> void:
 			_game.hud.pad_start()
 	add_child(pad)
 
+## Celular: menu, cartas e pausa não precisam de mais que 30 quadros. Na partida vale a escolha dos ajustes.
+func _pace() -> void:
+	var calm := _game == null or _game.hud == null or _game.hud.busy() or _game.paused or _game.over
+	Engine.max_fps = 30 if calm else Meta.fps
+
 func _process(d: float) -> void:
+	if Ui.touch:
+		_pace()
 	if _stage == null or not _stage.visible:
 		return
 	_t += d
@@ -120,6 +142,8 @@ func _process(d: float) -> void:
 	Music.mood("menu", false, false)
 	for r in _racs:
 		r.set_night(0.5)
+	if _page == "visual" and is_instance_valid(_turn):   # dá uma volta devagar, para ver as costas
+		_turn.face(Vector2.from_angle(PI * 0.5 - 0.25 + _t * 0.7))
 
 # ── Páginas ─────────────────────────────────────────────────────────────────
 
@@ -127,8 +151,8 @@ func _process(d: float) -> void:
 func _pad_back() -> bool:
 	if _game != null:
 		return _game.hud != null and _game.hud.pad_back()
-	if _page in ["toca", "creditos", "ajustes"]:
-		_open("menu")
+	if _page in ["toca", "creditos", "ajustes", "visual"]:
+		_open("sala" if _page == "visual" and Net.online else "menu")
 	return true
 
 var _root: Control
@@ -160,6 +184,7 @@ func _open(page: String) -> void:
 		"toca": _page_den()
 		"creditos": _page_credits()
 		"ajustes": _page_settings()
+		"visual": _page_look()
 	if not page in ["toca", "creditos", "ajustes"]:
 		_class_picker(root)
 	_cast(page)
@@ -168,9 +193,9 @@ func _open(page: String) -> void:
 	vl.position = Vector2(1130, 700)
 	root.add_child(vl)
 	if page == "menu":
-		var cb := Ui.button("Créditos" if not Ui.touch else "Ajustes", Color("a9a3bd"), _open.bind("creditos" if not Ui.touch else "ajustes"), 110)
+		var cb := Ui.button("Ajustes", Color("a9a3bd"), _open.bind("ajustes"), 110)
 		cb.add_theme_font_size_override("font_size", 15)
-		cb.position = Vector2(742, 74)
+		cb.position = Vector2(742, 82)
 		root.add_child(cb)
 	if _newer != "" and page == "menu":
 		var nb := Ui.button("Versão nova! Baixar %s" % _newer, Ui.LEAF, OS.shell_open.bind(PAGE), 330)
@@ -229,8 +254,14 @@ func _page_settings() -> void:
 	_box.add_child(Ui.label("Ajustes", 28, Ui.SUN, 8))
 	_box.add_child(Ui.volume("vol_music"))
 	_box.add_child(Ui.volume("vol_sfx"))
-	_box.add_child(Ui.graphics(340, func() -> void: _world.set_look(Meta.look)))
-	_box.add_child(Ui.label("Se o jogo travar ou o celular esquentar, use Leve.", 15, Ui.PAPER, 6))
+	_box.add_child(Ui.toggle("auto_atk", 340))
+	_box.add_child(Ui.toggle("lock", 340))
+	if Ui.touch:
+		_box.add_child(Ui.graphics(340, func() -> void: _world.set_look(Meta.look)))
+		_box.add_child(Ui.frames(340))
+		_box.add_child(Ui.label("Se o celular esquentar, use 30 quadros e Leve.", 15, Ui.PAPER, 6))
+	else:
+		_box.add_child(Ui.label("Trava: %s liga e solta.\n%s troca de alvo." % (["R3", "Analógico direito"] if Pad.on else ["Tab ou botão do meio", "A roda do mouse"]), 15, Ui.PAPER, 6))
 	_box.add_child(Ui.button("Créditos", Color("a9a3bd"), _open.bind("creditos"), 340))
 	_box.add_child(Ui.button("Voltar", Ui.LEAF, _open.bind("menu"), 340))
 
@@ -338,7 +369,7 @@ func _say(t: String) -> void:
 	_msg_l.text = t
 
 func _on_players() -> void:
-	if _game == null and Net.online and not Net.players.is_empty():
+	if _game == null and Net.online and not Net.players.is_empty() and _page != "visual":
 		_open("sala")
 
 func _on_closed(reason: String) -> void:
@@ -425,7 +456,7 @@ func _notification(what: int) -> void:
 		else:
 			if _page == "sala":
 				Net.leave()
-			_open("menu")
+			_open("sala" if _page == "visual" and Net.online else "menu")
 	elif what == NOTIFICATION_APPLICATION_PAUSED and _game != null and _game.hud != null:
 		if _game.hud.touch != null:
 			_game.hud.touch.drop()
@@ -438,27 +469,96 @@ func _exit_tree() -> void:
 
 # ── Classes ─────────────────────────────────────────────────────────────────
 
-## No menu, as quatro classes posam lado a lado e a escolhida dança. Na sala, aparece a turma.
+## No menu, as classes posam lado a lado e a escolhida dança. Na sala, aparece a turma. No visual, só a sua, de perto.
 func _cast(page: String) -> void:
 	for r in _racs:
 		r.queue_free()
 	_racs.clear()
+	if _stand != null:
+		_stand.queue_free()
+		_stand = null
 	var list: Array = []
 	if page == "sala":
 		for id: int in Net.players:
-			list.append([Net.players[id]["cls"], Net.players[id]["color"], true, Net.players[id]["name"]])
+			list.append([Net.players[id]["cls"], Net.players[id]["color"], true, Net.players[id]["name"], Net.players[id]["skin"]])
+	elif page == "visual":
+		list.append([Meta.cls, 0, true, "", Meta.skin(Meta.cls)])
 	else:
 		for c: String in Data.CLASS_IDS:
-			list.append([c, 0, c == Meta.cls, ""])
+			list.append([c, 0, c == Meta.cls, "", Meta.skin(c)])
+	var back := 0
 	for k in list.size():
 		var r := Raccoon.new()
 		_stage.add_child(r)
-		r.setup(list[k][0], list[k][1], list[k][3], list[k][2])
+		r.setup(list[k][0], list[k][1], list[k][3], list[k][2], list[k][4])
 		r.position = Vector3(-2.75 + k * 1.95, 0, 5.2 + (0.5 if list[k][2] else 0.0))
+		if page != "sala" and page != "visual":   # a escolhida vem para a frente, entre o menu e a ficha
+			r.position = Vector3(0.0, 0, 7.8) if list[k][2] else Vector3([-3.55, -2.45, 0.45, 1.4][back], 0, 3.4)
+			back += int(not list[k][2])
 		r.rotation.y = 0.12
 		r.face(Vector2(0.12, 1.0))
-		r.dance = list[k][2]
+		r.dance = list[k][2] and page != "visual"
+		if page == "visual":
+			r.position = Vector3(1.75, 0.95, 9.0)
+			_turn = r
+			var mb := MB.new().cyl(Vector3(0, -0.12, 0), 1.0, 1.0, 0.24, Color("b9b2cc"), Vector3.ZERO, 24)
+			mb.cyl(Vector3(0, -0.70, 0), 0.82, 0.95, 0.95, Color("8b86a3"), Vector3.ZERO, 24)
+			_stand = MB.inst(mb.build(), MB.toon(0.03))
+			_stand.position = r.position
+			_stage.add_child(_stand)
 		_racs.append(r)
+
+var _stand: MeshInstance3D
+var _turn: Raccoon   # quem gira devagar na página do visual
+
+## Personalizar: vale para a classe escolhida embaixo, e cada classe guarda o seu.
+func _page_look() -> void:
+	_box.add_theme_constant_override("separation", 7)
+	_box.add_child(Ui.label("Visual  ·  %s" % Data.CLASSES[Meta.cls]["nome"], 26, Ui.SUN, 8))
+	var look := Meta.skin(Meta.cls)
+	for row in Data.SKIN.size():
+		var ops: Array = Data.SKIN[row]["op"]
+		var nm := Ui.label("%s:  %s" % [Data.SKIN[row]["nome"], ops[look[row]][0]], 17, Ui.PAPER, 6)
+		var line := HBoxContainer.new()
+		line.add_theme_constant_override("separation", 6)
+		_box.add_child(line)
+		if (ops[0] as Array).size() > 1:   # cores
+			_box.add_child(nm)
+			_box.move_child(line, -1)
+			for k in ops.size():
+				line.add_child(_swatch(ops[k][1], k == look[row], func() -> void: _dress(row, k)))
+		else:
+			for k: int in [-1, 1]:
+				line.add_child(Ui.button("<" if k < 0 else ">", Ui.SUN, func() -> void: _dress(row, posmod(look[row] + k, ops.size())), 60))
+				(line.get_child(-1) as Button).custom_minimum_size.y = 42
+				if k < 0:
+					nm.custom_minimum_size.x = 270
+					nm.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
+					nm.vertical_alignment = VERTICAL_ALIGNMENT_CENTER
+					nm.size_flags_vertical = Control.SIZE_FILL
+					line.add_child(nm)
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 8)
+	h.add_child(Ui.button("Usar em todas", Color("d9a8ff"), func() -> void:
+		for c: String in Data.CLASS_IDS:
+			Meta.skins[c] = look.duplicate()
+		Meta.save()
+		_say("Todas as classes ficaram com este visual."), 194))
+	h.add_child(Ui.button("Voltar", Ui.LEAF, _pad_back, 150))
+	h.get_child(1).set_meta("primeiro", true)
+	_box.add_child(h)
+
+func _dress(row: int, v: int) -> void:
+	Net.choose_skin(row, v)
+	_open("visual")
+
+func _swatch(col: Color, on: bool, cb: Callable) -> Button:
+	var b := Ui.button("", col, cb, 40)
+	b.custom_minimum_size = Vector2(40, 40)
+	if on:
+		for st: String in ["normal", "hover", "pressed"]:
+			b.add_theme_stylebox_override(st, Ui.box(col, 14, 5, Color.WHITE, 4))
+	return b
 
 func _class_picker(root: Control) -> void:
 	var row := HBoxContainer.new()
@@ -470,9 +570,15 @@ func _class_picker(root: Control) -> void:
 		var on := c == Meta.cls
 		var b := Ui.button(d["nome"], (d["cor"] as Color) if on else (d["cor"] as Color).darkened(0.45), func() -> void:
 			Net.choose_class(c)
-			_open(_page), 194)
+			_open(_page), 156)
 		b.add_theme_font_size_override("font_size", 19)
 		row.add_child(b)
+	if root.get_meta("pagina") == "visual":
+		return
+	var look := Ui.button("Personalizar", Color("ff9ed2"), _open.bind("visual"), 142)
+	look.add_theme_font_size_override("font_size", 16)
+	look.position = Vector2(590, 82)
+	root.add_child(look)
 	var d: Dictionary = Data.CLASSES[Meta.cls]
 	var p := PanelContainer.new()
 	p.add_theme_stylebox_override("panel", Ui.box(Color(0.10, 0.07, 0.18, 0.86), 18, 3, d["cor"], 16))

@@ -3,14 +3,15 @@ class_name Data
 ## Números e textos do jogo num lugar só.
 
 const DAYS := 3
-const DAY_LEN := 180.0
+const DAY_LEN := 240.0
 const NIGHT_LEN := 90.0
-const MAP_H := 108.0           # metade do lado do mapa quadrado
+const MAP_H := 150.0           # metade do lado do mapa quadrado: as três noites acontecem nele, sem recomeçar
+const POS_K := 200.0           # posição na rede: cabe até 163 m do centro
 const MAX_ENEMIES := 120      # por tipo, para desenhar
 const MAX_FOES := 280         # no mapa inteiro
 const BOSS_AT := 15.0         # segundos de noite até o chefe chegar sozinho
 ## A névoa de cada dia: [começa a fechar, termina, raio]. O centro é o lugar do chefe.
-const FOG := [[50.0, 95.0, 62.0], [130.0, 172.0, 30.0]]
+const FOG := [[80.0, 130.0, 72.0], [175.0, 230.0, 30.0]]
 ## Na luta ela também fecha: quem não tem força para derrubar o chefe a tempo é engolido.
 const FOG_BOSS := [[90.0, 130.0, 14.0], [150.0, 175.0, 0.0]]
 ## A quarta noite é mais longa: a luta tem três fases e cada uma pede uma coisa da turma.
@@ -32,7 +33,7 @@ const BUBBLE := 109   # persegue devagar
 const SCRAP := 110    # sucata: parada não machuca, puxada pelo ímã sim
 const WAVE := 111     # onda de fogo da Espada Solar
 const FOE_SHOTS := [BULLET, BLADE, TIRE, FEATHER, BUBBLE, SCRAP]
-const ELS := ["", "fogo", "gelo", "raio", "sede", "lua", "rosa"]   # na rede vai o número
+const ELS := ["", "fogo", "gelo", "raio", "sangue", "lua", "rosa"]   # na rede vai o número
 
 ## "REI DOS RATOS" -> "Rei dos Ratos"
 static func nice(kind: int) -> String:
@@ -109,6 +110,8 @@ const BOSS_TIP := {
 ## O chefe pesa pela noite em que aparece, não por quem é.
 const BOSS_HP := [4600.0, 16000.0, 58000.0]   # sem cartas a névoa vence; com ~7 por dia, 1 a 2 min
 const BOSS_DMG := [28.0, 36.0, 45.0]
+## Nas noites 1 e 2 qualquer um pode vir, e uns abrem mais brecha que outros: a vida compensa, para a luta durar parecido.
+const BOSS_K := {B_RAT: 0.75, B_BIRD: 1.3, B_DOG: 2.0, B_CRAB: 1.0, B_KNIFE: 1.7, B_GUN: 2.3}
 ## A Coisa do Bueiro: mais vida que o chefe da terceira noite, porque a luta tem brechas maiores.
 const RAID_HP := 90000.0
 const RAID_DMG := 42.0
@@ -133,11 +136,21 @@ const MAP_IDS := ["parque", "praia", "ferro", "largo"]   # na ordem em que se li
 ## Quantos aprimoramentos e troféus diferentes cabem numa partida. Cheio, só sobe o que já tem (ou troca de arma).
 const MAX_TRAITS := 5
 const MAX_TROPHIES := 3
-## Vida roubada nos golpes (Sanguessuga, Lâmina Sedenta, Dentadura): teto por segundo e o que dá para juntar, em parte da vida máxima.
-const LEECH := 0.04
-const LEECH_BANK := 0.08
+## Poções, no lugar de roubo de vida: a cura não cresce com o dano e acaba. Enchem ao amanhecer, e cada lugar limpo devolve uma.
+## Nada no jogo cura por acertar ou matar. Se um dia voltar, volta como poção.
+const POTS := 2
+const POT_HEAL := 0.40          # da vida máxima
+const POT_HEAL_MAX := 0.60      # com quantos Canudos for
+const POT_T := 1.2              # segundos bebendo: cura aos poucos e anda mais devagar
+const POT_WALK := 0.70
+## Lâmina Carmesim: quanto a mais ela bate com a vida no fim.
+const RAGE := 0.40
+## Hino de Guerra. Fica fácil de manter ligado, e vale para a turma toda: por isso é pequeno.
+const HYMN_DMG := 1.20
+const HYMN_HASTE := 1.10
 ## Cruz Magna: parte da vida máxima que cada uma das três ondas cobra. Sem vida para pagar as três, ela não sai.
 const CROSS_LIFE := 0.10
+const CROSS_LIFE_RED := 0.07     # com a Lâmina Carmesim
 
 ## kind: arma | seu | turma | trofeu (só mini chefe dá)
 const UPS := {
@@ -161,7 +174,7 @@ const UPS := {
 	"couro": {"nome": "Couro Grosso", "icon": "O", "kind": "trofeu", "max": 2, "desc": "+60 de vida máxima e 10% menos dano recebido."},
 	"eco": {"nome": "Golpe Dobrado", "icon": "x2", "kind": "trofeu", "max": 2, "desc": "Cada golpe tem 25% de chance de bater de novo, com 70% da força."},
 	"carrasco": {"nome": "Caçador de Chefes", "icon": "X", "kind": "trofeu", "max": 2, "desc": "+40% de dano em chefes e mini chefes."},
-	"sangue": {"nome": "Sanguessuga", "icon": "S", "kind": "trofeu", "max": 2, "desc": "1,5% do dano que você causa vira vida, até 4% da sua vida por segundo."},
+	"cantil": {"nome": "Cantil Fundo", "icon": "P", "kind": "trofeu", "max": 2, "desc": "Leva mais 1 poção, e ela já vem cheia."},
 	"mestre": {"nome": "Mestre do Ofício", "icon": "*", "kind": "trofeu", "max": 2, "desc": "Q, R e F sobem um nível de uma vez."},
 	"ponteiro": {"nome": "Ponteiro Adiantado", "icon": "@", "kind": "trofeu", "max": 2, "desc": "Skills e esquiva recarregam 25% antes."},
 	"folego": {"nome": "Segundo Fôlego", "icon": "1", "kind": "trofeu", "max": 1, "desc": "Uma vez por dia, ao cair, você levanta na hora."},
@@ -190,7 +203,7 @@ const ITEMS := {
 	"bandaid": {"nome": "Band-Aid Limpo", "r": 0, "desc": "+0,3 de vida por segundo"},
 	"cacto": {"nome": "Cacto de Estimação", "r": 1, "desc": "quem te morde leva 25 de dano"},
 	"chuva": {"nome": "Guarda-chuva Virado", "r": 1, "desc": "10% de chance de anular um golpe"},
-	"dentadura": {"nome": "Dentadura", "r": 1, "desc": "cada abate cura 2 de vida, até o teto de roubo de vida"},
+	"canudo": {"nome": "Canudo Dobrável", "r": 1, "desc": "poções curam mais 4% da vida"},
 	"pilha": {"nome": "Pilha Vazando", "r": 1, "desc": "10% de chance de choque em 3 inimigos"},
 	"patins": {"nome": "Patins sem Par", "r": 1, "desc": "esquiva recarrega 18% antes"},
 	"cofrinho": {"nome": "Cofrinho Rachado", "r": 1, "desc": "+15% de moedas para você"},
@@ -214,7 +227,7 @@ static func roll_item(rng: RandomNumberGenerator, luck := 0.0) -> String:
 	var pool: Array = ITEMS.keys().filter(func(k: String) -> bool: return ITEMS[k]["r"] == r)
 	return pool[rng.randi() % pool.size()]
 
-## As quatro classes. Skill: cost gasta o gauge, cd é a recarga em segundos.
+## As cinco classes. corpo e corte: o visual de fábrica (ver SKIN). Skill: cost gasta o gauge, cd é a recarga em segundos.
 const CLASSES := {
 	"paladino": {
 		"nome": "Paladino", "papel": "Tanque ou dano", "cor": Color("6fa8ff"), "hp": 150.0, "speed": 0.94, "guard": 0.18,
@@ -236,12 +249,12 @@ const CLASSES := {
 	"bardo": {
 		"nome": "Bardo", "papel": "Dano e apoio", "cor": Color("6fd884"), "hp": 100.0, "speed": 1.06, "guard": 0.0,
 		"resumo": "Flecha de longe e canção para a turma. Não para de se mexer.",
-		"gauge": "Ritmo", "gauge_como": "enche ao acertar flechas", "gauge_cor": Color("ff9ed2"),
-		"arma": "Arco-Lira", "arma_desc": "Clique para atirar flechas rápidas no mouse, até andando.", "arma_up": "Mais dano. Flecha extra nos níveis 3 e 5, atravessa no 4.",
+		"gauge": "Ritmo", "gauge_como": "enche a cada disparo que acerta", "gauge_cor": Color("ff9ed2"),
+		"arma": "Arco-Lira", "arma_desc": "Clique para atirar flechas rápidas no mouse, até andando.", "arma_up": "Mais dano. Flecha extra nos níveis 3 e 5, com 60% do dano. Atravessa no 4.",
 		"skills": [
 			{"nome": "Acorde Cortante", "cost": 0, "cd": 6.0, "aim": "leque", "r": 12.0, "desc": "Mire e clique: leque de flechas que atravessam.", "up": "+3 flechas."},
-			{"nome": "Hino de Guerra", "cost": 40, "cd": 1.0, "desc": "Turma por perto: +25% de dano e ataques 15% mais rápidos por 9 s.", "up": "Dura +3 s."},
-			{"nome": "Marcha Ligeira", "cost": 40, "cd": 1.0, "desc": "Turma por perto: +30% de velocidade e 20% menos dano por 9 s.", "up": "Dura +3 s."},
+			{"nome": "Hino de Guerra", "cost": 40, "cd": 1.0, "desc": "Turma por perto: +20% de dano e ataques 10% mais rápidos por 9 s. Uma canção por vez: cala a Marcha.", "up": "Dura +3 s."},
+			{"nome": "Marcha Ligeira", "cost": 40, "cd": 1.0, "desc": "Turma por perto: +30% de velocidade e 20% menos dano por 9 s. Uma canção por vez: cala o Hino.", "up": "Dura +3 s."},
 		]},
 	"white": {
 		"nome": "White Mage", "papel": "Cura", "cor": Color("fff2f0"), "hp": 95.0, "speed": 1.0, "guard": 0.0,
@@ -261,7 +274,17 @@ const CLASSES := {
 		"skills": [
 			{"nome": "Fireball", "cost": 0, "cd": 5.0, "aim": "area", "r": 3.2, "desc": "Mire e clique: sai na hora, explode, arremessa e atordoa. Dá para lançar andando.", "up": "+28 de dano e explosão maior."},
 			{"nome": "Meteoro", "cost": 100, "cd": 1.0, "aim": "area", "r": 4.6, "desc": "Mire e clique: depois de conjurar, um meteoro cai e apaga o que estiver lá.", "up": "+80 de dano."},
-			{"nome": "Ley Lines", "cost": 0, "cd": 20.0, "desc": "Círculo no chão: dentro dele nada interrompe sua conjuração, e ela sai 35% mais rápida.", "up": "Dura +3 s."},
+			{"nome": "Ley Lines", "cost": 0, "cd": 20.0, "desc": "Círculo no chão: dentro dele nada interrompe sua conjuração, e ela sai 35% mais rápida. Use de novo para trazer o círculo até você, uma vez.", "up": "Dura +3 s."},
+		]},
+	"assassina": {
+		"nome": "Assassina", "papel": "Dano corpo a corpo", "cor": Color("ff5f86"), "hp": 120.0, "speed": 1.10, "guard": 0.10, "corpo": 1, "corte": 2,
+		"resumo": "Rápida e frágil. Emende uma morte na outra e não fique parada.",
+		"gauge": "Sombra", "gauge_como": "enche ao acertar as adagas", "gauge_cor": Color("c98bff"),
+		"arma": "Adagas Gêmeas", "arma_desc": "Clique para cortes rápidos, uma mão de cada vez. O quarto usa as duas e bate dobrado.", "arma_up": "Mais dano nas adagas, no Passo e na Rajada.",
+		"skills": [
+			{"nome": "Passo Mortal", "cost": 0, "cd": 5.0, "desc": "Avança na direção do mouse, corta todos no caminho e nada acerta você. Se matar alguém, pode usar de novo na hora.", "up": "+20 de dano."},
+			{"nome": "Rajada de Cortes", "cost": 0, "cd": 8.0, "aim": "area", "r": 3.2, "desc": "Mire e clique: seis cortes seguidos em todos da área. O último bate dobrado.", "up": "+7 de dano por corte."},
+			{"nome": "Dança Sombria", "cost": 100, "cd": 1.0, "desc": "Por 6 s, ataca 30% mais rápido e corre 15% mais. O Passo mata na hora quem ficar com menos de 30% da vida, menos chefes.", "up": "Dura +1,5 s."},
 		]},
 }
 ## Armas de arsenal e de chefe: trocam o ataque e parte das skills. el diz ao combat.gd o que fazer.
@@ -269,7 +292,7 @@ const WEAPONS := {
 	"paladino": [
 		{"nome": "Espada Solar", "el": "fogo", "cor": Color("ff8a2e"), "desc": "Os golpes incendeiam, e um a cada sequência solta uma onda de fogo.\nSkills: aura, Martelo e Cruz também queimam."},
 		{"nome": "Lâmina do Trovão", "el": "raio", "cor": Color("6fd6ff"), "desc": "Mais lenta, bate 35% mais forte, e o choque salta para 2 inimigos.\nSkills: Martelo e Cruz soltam raios."},
-		{"nome": "Lâmina Sedenta", "el": "sede", "cor": Color("ff4d6a"), "desc": "Cada inimigo cortado cura você, até 4% da sua vida por segundo.\nSkills: a Cruz Magna devolve parte da vida que cobra."},
+		{"nome": "Lâmina Carmesim", "el": "sangue", "cor": Color("ff4d6a"), "desc": "Quanto menos vida você tem, mais forte tudo bate: até 40% a mais.\nSkills: a Cruz Magna custa 7% da vida por onda, e não 10%."},
 	],
 	"bardo": [
 		{"nome": "Arco Flamejante", "el": "fogo", "cor": Color("ff8a2e"), "desc": "Flechas em chamas: incendeiam e estouram no alvo.\nSkills: o Acorde Cortante deixa o chão pegando fogo."},
@@ -278,7 +301,7 @@ const WEAPONS := {
 	],
 	"white": [
 		{"nome": "Cajado do Sol", "el": "fogo", "cor": Color("ffb03d"), "desc": "Os orbes explodem e incendeiam em volta.\nSkills: o Sagrado fica 40% maior e queima o chão."},
-		{"nome": "Cajado da Lua", "el": "lua", "cor": Color("a9b8ff"), "desc": "O orbe salta por 3 inimigos, e cada acerto cura quem está pior.\nSkills: a Cura também alcança um segundo amigo."},
+		{"nome": "Cajado da Lua", "el": "lua", "cor": Color("a9b8ff"), "desc": "O orbe salta por 4 inimigos, um depois do outro.\nSkills: a Cura também alcança um segundo amigo."},
 		{"nome": "Cajado das Rosas", "el": "rosa", "cor": Color("ff8fc0"), "desc": "Os acertos enchem os Lírios em dobro.\nSkills: o Sagrado deixa um jardim que cura a turma, e a Medica fere quem está em volta."},
 	],
 	"black": [
@@ -286,8 +309,30 @@ const WEAPONS := {
 		{"nome": "Cajado Glacial", "el": "gelo", "cor": Color("7fd4ff"), "desc": "Vira gelo: deixa lento e logo congela. Congelado leva 25% a mais.\nSkills: a Fireball congela, e o Meteoro deixa o chão gelado."},
 		{"nome": "Cajado da Tempestade", "el": "raio", "cor": Color("b9a0ff"), "desc": "O estouro solta raios em 3 inimigos.\nSkills: a Fireball também, e o Meteoro chama 4 relâmpagos."},
 	],
+	"assassina": [
+		{"nome": "Presas de Gelo", "el": "gelo", "cor": Color("7fd4ff"), "desc": "Os cortes deixam lento, e o golpe duplo congela aos poucos. Congelado leva 25% a mais.\nSkills: o último corte da Rajada congela na hora."},
+		{"nome": "Garras do Trovão", "el": "raio", "cor": Color("ffe25a"), "desc": "Cada corte solta um raio em até 2 inimigos por perto.\nSkills: o Passo e a Rajada também soltam raios."},
+		{"nome": "Adagas da Lua", "el": "lua", "cor": Color("a9b8ff"), "desc": "Ataca 15% mais rápido.\nSkills: o caminho do Passo corta uma segunda vez, e a Rajada ganha 3 cortes."},
+	],
 }
-const CLASS_IDS := ["paladino", "bardo", "white", "black"]
+const CLASS_IDS := ["paladino", "bardo", "white", "black", "assassina"]
+
+## Visual do guaxinim, só enfeite: um número por linha, na ordem daqui. 0 é o de fábrica.
+const SKIN := [
+	{"nome": "Corpo", "op": [["Da classe"], ["Feminino"], ["Masculino"]]},
+	{"nome": "Pelo", "op": [["Cinza", Color("9a96a6")], ["Rosa", Color("f796c0")], ["Branco", Color("efecf2")], ["Caramelo", Color("c78a58")], ["Ruivo", Color("d86a3e")], ["Carvão", Color("56525f")], ["Azul", Color("7ba4de")], ["Lilás", Color("b498e2")], ["Menta", Color("7fcdaa")]]},
+	{"nome": "Corte", "op": [["Da classe"], ["Sem cabelo"], ["Comprido"], ["Curto"], ["Maria-chiquinha"]]},
+	{"nome": "Cor do cabelo", "op": [["Branco", Color("f6f3fa")], ["Rosa", Color("ff7fb4")], ["Preto", Color("35303f")], ["Castanho", Color("7a4b32")], ["Loiro", Color("f3cf6b")], ["Ruivo", Color("dd5a32")], ["Azul", Color("4f8fe6")], ["Roxo", Color("8b5fd6")], ["Menta", Color("5cc79a")]]},
+	{"nome": "Roupa", "op": [["Da classe", Color("cfc8dc")], ["Rosa", Color("ff8fbd")], ["Vermelho", Color("d8414b")], ["Laranja", Color("f28a3c")], ["Amarelo", Color("f2c84a")], ["Verde", Color("4fae68")], ["Azul", Color("4c86d9")], ["Roxo", Color("8259c8")], ["Preto", Color("3a3546")]]},
+]
+
+## Um visual que veio do save ou da rede: sempre cinco números que existem.
+static func skin(v: Variant) -> Array:
+	var out: Array = []
+	for k in SKIN.size():
+		var x: Variant = v[k] if v is Array and k < v.size() else 0
+		out.append(clampi(int(x), 0, SKIN[k]["op"].size() - 1) if x is int or x is float else 0)
+	return out
 const SKILL_KEYS := ["Q", "R", "F"]
 
 ## Em que limite a carta entra: "seu" (aprimoramentos), "trofeu" ou "" (classe, armas e a pizza não ocupam lugar).

@@ -19,8 +19,8 @@ func _populate() -> void:
 	var lamps: Array[Transform3D] = []
 	for k in 4:
 		lamps.append(_lamp(Vector2.from_angle(TAU * k / 4.0 + _ph[2] + PI / 4.0) * 8.8, used))
-	for k in 16:
-		var a := TAU * k / 16.0 + 0.1
+	for k in 20:
+		var a := TAU * k / 20.0 + 0.1
 		var p := Vector2.from_angle(a) * (_ring_r(a) + 2.8)
 		if _free(p, 0.6, used):
 			lamps.append(_lamp(p, used))
@@ -32,20 +32,20 @@ func _populate() -> void:
 	# Corredores: cada parede é uma fila de contêineres ou de carcaças
 	var boxes: Array = [[], [], [], []]
 	var piles: Array = [[], [], []]
-	for t in 2600:
-		if walls.size() >= 140:
+	for t in 5200:
+		if walls.size() >= 270:
 			break
 		var flat := _rng.randf() < 0.5
 		var steel := _rng.randf() < 0.45
 		var ln := 6.4 if steel else 4.4
 		var wd := 2.6 if steel else 2.1
 		var n := _rng.randi_range(1, 3)
-		var p := _any(101.0)
+		var p := _any(Data.MAP_H - 7.0)
 		var dir := Vector2(1, 0) if flat else Vector2(0, 1)
 		for k in n:
 			var c := p + dir * k * (ln + 0.25)
 			var sz := Vector2(ln, wd) if flat else Vector2(wd, ln)
-			if edge(c) > 102.0 or c.length() < 13.0 or _near_arena(c, 0.0) or _path_at(c) < ln * 0.5 + 0.8 or not _free(c, ln * 0.5 + 0.4, used):
+			if edge(c) > Data.MAP_H - 6.0 or c.length() < 13.0 or _near_arena(c, 0.0) or _path_at(c) < ln * 0.5 + 0.8 or not _free(c, ln * 0.5 + 0.4, used):
 				break
 			if k == 0 and in_wall(c, 1.9):
 				break

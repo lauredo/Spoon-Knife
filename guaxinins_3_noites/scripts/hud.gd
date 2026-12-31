@@ -22,6 +22,7 @@ var _kills: Label
 var _team: VBoxContainer
 var _rows: Dictionary = {}
 var _ups: HBoxContainer
+var _pot: PotSlot
 var _banner: Label
 var _banner_sub: Label
 var _toasts: VBoxContainer
@@ -90,6 +91,11 @@ func _ready() -> void:
 	_point.set_anchors_preset(Control.PRESET_FULL_RECT)
 	_point.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	_root.add_child(_point)
+	var ret := Reticle.new()
+	ret.game = game
+	ret.set_anchors_preset(Control.PRESET_FULL_RECT)
+	ret.mouse_filter = Control.MOUSE_FILTER_IGNORE
+	_root.add_child(ret)
 	# Direita: minimapa, moedas e acampamentos
 	_map = Chart.new()
 	_map.game = game
@@ -115,8 +121,8 @@ func _ready() -> void:
 	_ups = HBoxContainer.new()
 	_ups.add_theme_constant_override("separation", 6)
 	_place(_ups, Control.PRESET_BOTTOM_LEFT, Vector2(18, -66), Vector2(700, 50))
-	_hint = Ui.label("WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   M mapa%s" % ("   ·   C trocar postura" if game.states[game.me].cls == "paladino" else ""), 15, Color(1, 1, 1, 0.8), 6)
-	_place(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-500, -166), Vector2(1000, 24))
+	_hint = Ui.label("WASD andar   ·   Clique atacar (pode segurar)   ·   Q R F skills   ·   Espaço esquivar   ·   E usar   ·   V poção   ·   Tab travar alvo   ·   M mapa%s" % ("   ·   C trocar postura" if game.states[game.me].cls == "paladino" else ""), 15, Color(1, 1, 1, 0.8), 6)
+	_place(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-600, -166), Vector2(1200, 24))
 	_hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 	_skill_bar()
@@ -166,6 +172,8 @@ func _touch_layout() -> void:
 	for sl: Control in _slots:
 		sl.get_parent().remove_child(sl)
 		touch.add_child(sl)
+	_root.remove_child(_pot)
+	touch.add_child(_pot)
 	_root.add_child(touch)
 	_put(_hint, Control.PRESET_CENTER_BOTTOM, Vector2(-330, -178), Vector2(660, 24))
 	_put(_ups, Control.PRESET_CENTER_BOTTOM, Vector2(-250, -56), Vector2(500, 50))
@@ -328,7 +336,8 @@ func show_gates() -> void:
 	v.add_child(Ui.label("Por onde você entra?", 25, Ui.PAPER, 6))
 	for row: Array in [["Chefe de hoje: %s" % Data.nice(game.tonight()), 20, Color("ff9d8f")],
 			["A névoa fecha em volta dele durante o dia. Fora do círculo, ela tira a sua vida.", 16, Color(1, 1, 1, 0.88)],
-			["Escolha um lado, fique forte no caminho e chegue lá antes da noite.", 16, Color(1, 1, 1, 0.88)]]:
+			["Escolha um lado, fique forte no caminho e chegue lá antes da noite.", 16, Color(1, 1, 1, 0.88)],
+			["São %d noites neste mesmo mapa: a cada uma, o chefe aparece em outro canto." % Data.DAYS, 16, Color(1, 1, 1, 0.88)]]:
 		var l := Ui.label(row[0], row[1], row[2])
 		l.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 		v.add_child(l)
@@ -382,6 +391,31 @@ func toggle_map() -> void:
 	v.add_child(Ui.label("Tracejado: próximo círculo\nRoxo: névoa\n\nM fecha. O jogo não para!", 15, Color(1, 1, 1, 0.8)))
 
 ## Seta que aponta o lugar do chefe, com a distância.
+## Marca de quem está travado.
+class Reticle extends Control:
+	var game: Game
+	var _e: Ent
+	var _pop := 0.0
+	func _process(d: float) -> void:
+		_pop = maxf(0.0, _pop - d * 5.0)
+		if game.lock != _e:
+			_e = game.lock
+			_pop = 1.0
+		queue_redraw()
+	func _draw() -> void:
+		if _e == null or game.over:
+			return
+		var p := game._shown(_e)
+		var size3 := float(Data.ENEMIES[_e.kind].get("size", 1.0)) * (1.4 if _e.elite else 1.0)
+		var c := game.cam.unproject_position(Vector3(p.x, _e.h + 0.55 * size3, p.y))
+		var r := clampf(game.cam.unproject_position(Vector3(p.x + _e.r + 0.35, _e.h + 0.55 * size3, p.y)).x - c.x, 26.0, 110.0) * (1.0 + 0.7 * _pop)
+		for q: Array in [[Ui.INK, 9.0], [Color("ff5a4a").lerp(Color.WHITE, _pop), 4.5]]:
+			for k in 4:
+				var a := PI / 4.0 + k * PI / 2.0
+				draw_arc(c, r, a - 0.38, a + 0.38, 10, q[0], q[1], true)
+		draw_circle(c, 5.5, Ui.INK)
+		draw_circle(c, 3.2, Color.WHITE)
+
 class Pointer extends Control:
 	var game: Game
 	func _process(_d: float) -> void:
@@ -620,7 +654,7 @@ func _process(d: float) -> void:
 
 ## Celular sofrendo por uns segundos: baixa a imagem um degrau, uma vez por partida.
 func _ease(d: float) -> void:
-	_slow = _slow + d if Engine.get_frames_per_second() < 27.0 else maxf(0.0, _slow - d * 2.0)
+	_slow = _slow + d if Engine.get_frames_per_second() < (27.0 if Meta.fps == 60 else 20.0) else maxf(0.0, _slow - d * 2.0)
 	if _slow > 7.0 and not _eased and Meta.look > 0:
 		_eased = true
 		Meta.look -= 1
@@ -686,6 +720,14 @@ func _panel(title: String, col: Color) -> VBoxContainer:
 	v.add_child(t)
 	return v
 
+func _pair(a: Control, b: Control) -> HBoxContainer:
+	var h := HBoxContainer.new()
+	h.add_theme_constant_override("separation", 10)
+	h.alignment = BoxContainer.ALIGNMENT_CENTER
+	h.add_child(a)
+	h.add_child(b)
+	return h
+
 func _toggle_menu() -> void:
 	if _menu != null:
 		_menu.queue_free()
@@ -699,8 +741,9 @@ func _toggle_menu() -> void:
 	v.add_child(Ui.button("Voltar ao jogo", Ui.LEAF, _toggle_menu))
 	v.add_child(Ui.volume("vol_music"))
 	v.add_child(Ui.volume("vol_sfx"))
+	v.add_child(_pair(Ui.toggle("auto_atk", 290), Ui.toggle("lock", 290)))
 	if touch != null:
-		v.add_child(Ui.graphics(300, func() -> void: game.world.set_look(Meta.look)))
+		v.add_child(_pair(Ui.graphics(290, func() -> void: game.world.set_look(Meta.look)), Ui.frames(290)))
 		var s: PState = game.states[game.me]
 		var got := PackedStringArray()
 		for id: String in s.items:
@@ -826,6 +869,9 @@ func _skill_bar() -> void:
 		st.s = s
 		_place(st, Control.PRESET_CENTER_BOTTOM, Vector2(-196, -84), Vector2(62, 72))
 		_slots.append(st)
+	_pot = PotSlot.new()
+	_pot.s = s
+	_place(_pot, Control.PRESET_CENTER_BOTTOM, Vector2(134, -84), Vector2(62, 72))
 	_gauge = _bar(info["gauge_cor"], 8)
 	_place(_gauge, Control.PRESET_CENTER_BOTTOM, Vector2(-130, -110), Vector2(260, 17))
 	_gauge.max_value = 100.0
@@ -840,7 +886,7 @@ func _skill_bar() -> void:
 	_buffs.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 
 func _buff_text(s: PState) -> String:
-	var names := {"hino": "Hino", "marcha": "Marcha", "guarda": "Guarda", "regen": "Regeneração", "consagra": "Consagração"}
+	var names := {"hino": "Hino", "marcha": "Marcha", "guarda": "Guarda", "regen": "Regeneração", "consagra": "Consagração", "danca": "Dança Sombria"}
 	var out := PackedStringArray()
 	if s.shield > 0.5:
 		out.append("Escudo %d" % ceili(s.shield))
@@ -861,15 +907,29 @@ func _skill_update(s: PState, d: float) -> void:
 	_buffs.text = _buff_text(s)
 	for sl in _slots:
 		sl.queue_redraw()
+	_pot.queue_redraw()
 
 func deny(k: int) -> void:
 	_slots[k].shake = 1.0
 	Sfx.play("deny", -10.0, 1.0, 150)
 
+func deny_pot() -> void:
+	_pot.shake = 1.0
+	Sfx.play("deny", -10.0, 1.0, 150)
+
+func pot_back(n: int) -> void:
+	_pot.lit = 1.0
+	toast("+%d %s" % [n, "poção" if n == 1 else "poções"], Color("9dff8a"))
+
+## A skill voltou antes da hora: o botão pula e brilha.
+func pop(k: int) -> void:
+	(_slots[k] as SkillSlot).lit = 1.0
+
 class SkillSlot extends Control:
 	var s: PState
 	var k := 0
 	var shake := 0.0
+	var lit := 0.0
 	var icon: Ui.Icon
 	func setup(st: PState, i: int) -> void:
 		s = st
@@ -882,6 +942,10 @@ class SkillSlot extends Control:
 	func _process(d: float) -> void:
 		shake = maxf(0.0, shake - d * 4.0)
 		icon.position.x = sin(shake * 30.0) * 5.0 * shake
+		if lit > 0.0:
+			lit = maxf(0.0, lit - d * 1.8)
+			icon.pivot_offset = Vector2(34, 34)
+			icon.scale = Vector2.ONE * (1.0 + 0.30 * lit * lit)
 	func _draw() -> void:
 		var sk: Dictionary = s.skills()[k]
 		var c := size * 0.5
@@ -892,7 +956,11 @@ class SkillSlot extends Control:
 			icon.id = id
 			icon.queue_redraw()
 		icon.modulate = Color.WHITE if ready else Color(0.5, 0.48, 0.58)
-		if cd > 0.0 and float(sk["cd"]) > 1.5:
+		var move := s.can_move_ley(k)   # Ley Lines no chão: o botão vira "trazer"
+		if move:
+			_text(c + Vector2(0, 5), "MOVER", 17, Color("e6d6ff"))
+			_text(c + Vector2(0, 24), "%d" % ceili(s.ley_t), 17, Color.WHITE)
+		elif cd > 0.0 and float(sk["cd"]) > 1.5:
 			var f := minf(cd / float(sk["cd"]), 1.0)
 			var pts := PackedVector2Array([c])
 			for n in 25:
@@ -900,14 +968,51 @@ class SkillSlot extends Control:
 			if f > 0.01:
 				draw_colored_polygon(pts, Color(0.05, 0.03, 0.10, 0.62))
 			_text(c + Vector2(0, 9), "%d" % ceili(cd), 26, Color.WHITE)
+		if lit > 0.0:
+			draw_arc(c, 34 + 16 * (1.0 - lit), 0, TAU, 40, Color(1.0, 0.84, 0.35, lit), 6.0, true)
 		if ready:
-			draw_arc(c, 33, 0, TAU, 40, Color(1, 1, 1, 0.9), 2.5, true)
+			draw_arc(c, 33, 0, TAU, 40, Color("b48cff") if move else Color(1, 1, 1, 0.9), 4.0 if move else 2.5, true)
 		if Pad.on:
 			_text(Vector2(12, 16), Pad.key(["LB", "RB", "Y"][k]), 17, Ui.SUN)
 		elif not Ui.touch:
 			_text(Vector2(10, 16), Data.SKILL_KEYS[k], 17, Ui.SUN)
 		if sk["cost"] > 0:
 			_text(Vector2(size.x - 10, size.y - 1), str(sk["cost"]), 15, s.info()["gauge_cor"])
+	func _text(p: Vector2, t: String, sz: int, col: Color) -> void:
+		var f := Ui.font()
+		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x
+		draw_string_outline(f, p - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, 7, Ui.INK)
+		draw_string(f, p - Vector2(w * 0.5, 0), t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz, col)
+
+## Poções que restam, e a tecla de beber.
+class PotSlot extends Control:
+	var s: PState
+	var shake := 0.0
+	var lit := 0.0
+	var icon: Ui.Icon
+	func _ready() -> void:
+		mouse_filter = Control.MOUSE_FILTER_IGNORE
+		icon = Ui.Icon.new("pocao", 58)
+		icon.pivot_offset = Vector2(29, 29)
+		icon.show_behind_parent = true
+		add_child(icon)
+	func _process(d: float) -> void:
+		shake = maxf(0.0, shake - d * 4.0)
+		lit = maxf(0.0, lit - d * 1.8)
+		icon.position = Vector2(2.0 + sin(shake * 30.0) * 5.0 * shake, 6.0)
+		icon.scale = Vector2.ONE * (1.0 + 0.30 * lit * lit)
+	func _draw() -> void:
+		var c := Vector2(31, 35)
+		icon.modulate = Color.WHITE if s.pots > 0 and not s.downed else Color(0.5, 0.48, 0.58)
+		if s.on("pocao"):
+			draw_arc(c, 31, -PI / 2.0, -PI / 2.0 + TAU * float(s.buff["pocao"]) / Data.POT_T, 40, Color("9dff8a"), 6.0, true)
+		if lit > 0.0:
+			draw_arc(c, 31 + 16 * (1.0 - lit), 0, TAU, 40, Color(0.62, 1.0, 0.54, lit), 6.0, true)
+		if Pad.on:
+			_text(Vector2(10, 16), Pad.key("LT"), 17, Ui.SUN)
+		elif not Ui.touch:
+			_text(Vector2(9, 15), "V", 17, Ui.SUN)
+		_text(Vector2(50, 66), str(s.pots), 25, Color.WHITE if s.pots > 0 else Color("ff8f80"))
 	func _text(p: Vector2, t: String, sz: int, col: Color) -> void:
 		var f := Ui.font()
 		var w := f.get_string_size(t, HORIZONTAL_ALIGNMENT_LEFT, -1, sz).x

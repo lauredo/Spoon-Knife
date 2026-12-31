@@ -12,7 +12,7 @@ signal closed(reason: String)
 
 const PORT := 24817
 const MAX_PLAYERS := 4
-const VERSION := 7   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
+const VERSION := 8   # aumentar sempre que as regras ou a rede mudarem: quem tem outra não entra
 
 var players: Dictionary = {}   # id -> {name, color, meta}
 var map := "parque"            # escolha do anfitrião ("" = sortear)
@@ -36,7 +36,7 @@ func _ready() -> void:
 	# Na Steam os jogadores se ligam todos entre si; só o anfitrião (1) interessa para entrar e cair.
 	multiplayer.peer_connected.connect(func(id: int) -> void:
 		if id == 1 and not multiplayer.is_server():
-			_register.rpc_id(1, Meta.player_name, Meta.levels, Meta.cls, VERSION))
+			_register.rpc_id(1, Meta.player_name, Meta.levels, Meta.cls, Meta.skin(Meta.cls), VERSION))
 	multiplayer.connection_failed.connect(func() -> void: _drop("Não achei a sala nesse endereço."))
 	multiplayer.server_disconnected.connect(func() -> void: _drop("A sala foi fechada pelo anfitrião."))
 
@@ -45,7 +45,7 @@ func me() -> int:
 
 func solo() -> void:
 	leave()
-	players[1] = _clean(Meta.player_name, Meta.levels, 0, Meta.cls)
+	players[1] = _clean(Meta.player_name, Meta.levels, 0, Meta.cls, Meta.skin(Meta.cls))
 	changed.emit()
 
 ## Com Steam, a sala nasce com código. Sem ela, pelo endereço na rede local.
@@ -59,7 +59,7 @@ func host(use_steam := true) -> String:
 		return "Não consegui abrir a sala. A porta %d já está em uso?" % PORT
 	multiplayer.multiplayer_peer = p
 	online = true
-	players[1] = _clean(Meta.player_name, Meta.levels, 0, Meta.cls)
+	players[1] = _clean(Meta.player_name, Meta.levels, 0, Meta.cls, Meta.skin(Meta.cls))
 	changed.emit()
 	return ""
 
@@ -71,7 +71,7 @@ func _on_room(_code: String) -> void:
 		return
 	multiplayer.multiplayer_peer = p
 	online = true
-	players[1] = _clean(Meta.player_name, Meta.levels, 0, Meta.cls)
+	players[1] = _clean(Meta.player_name, Meta.levels, 0, Meta.cls, Meta.skin(Meta.cls))
 	changed.emit()
 
 func _on_lobby() -> void:
@@ -135,16 +135,16 @@ func _on_peer_left(id: int) -> void:
 	_check_ready()
 
 ## Dados de outro jogador nunca entram crus: nome curto, melhorias dentro do limite.
-func _clean(nm: String, meta: Dictionary, color: int, cls: String) -> Dictionary:
+func _clean(nm: String, meta: Dictionary, color: int, cls: String, look: Array) -> Dictionary:
 	var m := {}
 	for k: String in Data.META:
 		var v: Variant = meta.get(k, 0)
 		m[k] = clampi(int(v), 0, int(Data.META[k]["max"])) if (v is int or v is float) else 0
 	var n := nm.strip_edges().replace("\n", " ").substr(0, 14)
-	return {"name": n if n != "" else "Guaxinim", "color": color, "meta": m, "cls": cls if Data.CLASSES.has(cls) else "paladino"}
+	return {"name": n if n != "" else "Guaxinim", "color": color, "meta": m, "cls": cls if Data.CLASSES.has(cls) else "paladino", "skin": Data.skin(look)}
 
 @rpc("any_peer", "reliable")
-func _register(nm: String, meta: Dictionary, cls: String, version: int) -> void:
+func _register(nm: String, meta: Dictionary, cls: String, look: Array, version: int) -> void:
 	if not multiplayer.is_server():
 		return
 	var id := multiplayer.get_remote_sender_id()
@@ -160,7 +160,7 @@ func _register(nm: String, meta: Dictionary, cls: String, version: int) -> void:
 	var c := 0
 	while c in used:
 		c += 1
-	players[id] = _clean(nm, meta, c, cls)
+	players[id] = _clean(nm, meta, c, cls, look)
 	_set_map.rpc_id(id, map)
 	_sync.rpc(players)
 	changed.emit()
@@ -266,13 +266,21 @@ func choose_class(cls: String) -> void:
 	Meta.cls = cls
 	Meta.save()
 	if players.has(me()):
-		_set_class.rpc_id(1, cls)
+		_set_class.rpc_id(1, cls, Meta.skin(cls))
+
+## Muda uma linha do visual da classe atual (ver Data.SKIN).
+func choose_skin(row: int, v: int) -> void:
+	var look := Meta.skin(Meta.cls)
+	look[row] = v
+	Meta.skins[Meta.cls] = look
+	choose_class(Meta.cls)
 
 @rpc("any_peer", "call_local", "reliable")
-func _set_class(cls: String) -> void:
+func _set_class(cls: String, look: Array) -> void:
 	var id := multiplayer.get_remote_sender_id()
 	id = id if id != 0 else 1
 	if not multiplayer.is_server() or in_run or not players.has(id) or not Data.CLASSES.has(cls):
 		return
 	players[id]["cls"] = cls
+	players[id]["skin"] = Data.skin(look)
 	_sync.rpc(players)

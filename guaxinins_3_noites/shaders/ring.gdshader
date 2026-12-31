@@ -7,6 +7,7 @@ uniform float t = 0.0;
 uniform float turn = 1.0;   // estilo 8: sentido do golpe
 uniform float lead0 = -2.0; // estilo 8: de onde sai e onde para
 uniform float lead1 = 1.75;
+uniform int cuts = 6;       // estilo 15: quantos cortes (lead0 = espera, lead1 = intervalo)
 uniform vec4 col : source_color = vec4(1.0);
 
 void fragment() {
@@ -84,6 +85,26 @@ void fragment() {
 	} else if (style == 13) {   // enchente: água que sobe, ondula e baixa
 		float wave = 0.5 + 0.5 * sin(r * 38.0 - TIME * 3.5) * sin(atan(p.y, p.x) * 7.0 + TIME * 1.3);
 		a = step(r, 1.0) * (0.42 + 0.16 * wave + 0.35 * smoothstep(0.96, 1.0, r)) * smoothstep(0.0, 0.08, t) * smoothstep(1.0, 0.8, t);
+	} else if (style == 14) {   // Passo Mortal: risco que abre atrás dela e afina até sumir
+		float y = UV.y;
+		float w = mix(0.75, 0.10, smoothstep(0.0, 0.8, t)) * smoothstep(0.0, 0.25, y) * smoothstep(1.0, 0.88, y);
+		float head = smoothstep(0.0, 0.35, t);
+		a = smoothstep(w, w * 0.35, abs(p.x)) * step(1.0 - y, 1.0) * (0.35 + 0.65 * head) * (1.0 - t);
+		a += smoothstep(0.10, 0.0, abs(p.x)) * smoothstep(0.0, 0.2, y) * smoothstep(1.0, 0.9, y) * (1.0 - t) * 0.8;
+	} else if (style == 15) {   // Rajada de Cortes: cada corte risca o círculo em um ângulo
+		a = smoothstep(0.035, 0.0, abs(r - 0.96)) * 0.55 * (1.0 - t) + 0.10 * step(r, 0.96) * (1.0 - t);
+		for (int k = 0; k < cuts; k++) {
+			float f = float(k);
+			float age = (t - lead0 - lead1 * f) / (lead1 * 2.8);
+			if (age > 0.0 && age < 1.0) {
+				float q = ang0 + f * 2.17;
+				vec2 e = vec2(p.x * cos(q) + p.y * sin(q), -p.x * sin(q) + p.y * cos(q));
+				float bend = e.y - 0.30 * sin(f * 1.7) + 0.16 * e.x * e.x;
+				float big = k == cuts - 1 ? 2.0 : 1.0;
+				float w = 0.125 * big * (1.0 - age) * smoothstep(0.95, 0.2, abs(e.x));
+				a += smoothstep(w, w * 0.2, abs(bend)) * step(e.x, -0.9 + age * 6.0) * step(r, 1.0) * (1.0 - age * age) * step(0.004, w) * 1.3;
+			}
+		}
 	} else {
 		float edge = max(step(0.90, abs(p.x)), step(0.97, abs(p.y)));
 		a = 0.16 + 0.65 * edge + 0.30 * step(UV.y, t);

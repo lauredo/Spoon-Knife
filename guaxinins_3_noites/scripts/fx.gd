@@ -33,7 +33,7 @@ func _ready() -> void:
 	mi.multimesh = _mm
 	mi.material_override = MB.toon(0.0)
 	mi.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	mi.custom_aabb = AABB(Vector3(-160, -5, -160), Vector3(320, 30, 320))
+	mi.custom_aabb = AABB(Vector3(-200, -5, -200), Vector3(400, 30, 400))
 	add_child(mi)
 	_seg_mm = MultiMesh.new()
 	_seg_mm.transform_format = MultiMesh.TRANSFORM_3D
@@ -52,7 +52,7 @@ func _ready() -> void:
 	si.multimesh = _seg_mm
 	si.material_override = sm
 	si.cast_shadow = GeometryInstance3D.SHADOW_CASTING_SETTING_OFF
-	si.custom_aabb = AABB(Vector3(-160, -5, -160), Vector3(320, 30, 320))
+	si.custom_aabb = AABB(Vector3(-200, -5, -200), Vector3(400, 30, 400))
 	add_child(si)
 	for k in MAX_NUM:
 		var l := Label3D.new()
@@ -88,9 +88,9 @@ func number(p: Vector2, v: int, crit: bool) -> void:
 	l.scale = Vector3.ONE * (1.45 if crit else 0.95)
 	l.position = Vector3(p.x + randf_range(-0.3, 0.3), 1.5, p.y)
 
-func ring(p: Vector2, r: float, col: Color, style := 0, time := 0.4, size := Vector2.ZERO, yaw := 0.0) -> void:
+func ring(p: Vector2, r: float, col: Color, style := 0, time := 0.4, size := Vector2.ZERO, yaw := 0.0) -> Dictionary:
 	var q := PlaneMesh.new()
-	q.size = size if style == 2 else Vector2.ONE * r * 2.0
+	q.size = size if style == 2 or style == 14 else Vector2.ONE * r * 2.0
 	var m := ShaderMaterial.new()
 	m.shader = load("res://shaders/ring.gdshader")
 	m.set_shader_parameter("style", style)
@@ -100,6 +100,7 @@ func ring(p: Vector2, r: float, col: Color, style := 0, time := 0.4, size := Vec
 	mi.rotation.y = yaw
 	add_child(mi)
 	_rings.append({"n": mi, "m": m, "t": 0.0, "l": time})
+	return _rings[-1]   # quem precisar apagar antes da hora põe t = l
 
 func _process(d: float) -> void:
 	_tick_more(d)
@@ -338,6 +339,20 @@ func slash(who: Node3D, r: float, dir: Vector2, col: Color, time: float, turn: f
 	g["m"].set_shader_parameter("turn", turn)
 	g["m"].set_shader_parameter("lead0", -3.0 if all_round else -2.0)   # começo e fim iguais aos da lâmina (Raccoon.SWINGS)
 	g["m"].set_shader_parameter("lead1", 5.6 if all_round else 1.75)
+
+## Rastro do Passo Mortal: um risco de luz no caminho inteiro.
+func streak(p: Vector2, dir: Vector2, ln: float, col: Color, time: float) -> void:
+	var m := p + dir * ln * 0.5
+	ring(m, 0.0, col, 14, time, Vector2(2.6, ln), -dir.angle() + PI / 2.0)
+
+## Rajada: n cortes que riscam o círculo, um atrás do outro.
+func flurry(p: Vector2, r: float, col: Color, n: int, wait: float, gap: float) -> void:
+	var time := wait + gap * n + 0.18
+	var m: ShaderMaterial = ring(p, r, col, 15, time)["m"]
+	m.set_shader_parameter("cuts", n)
+	m.set_shader_parameter("lead0", wait / time)
+	m.set_shader_parameter("lead1", gap / time)
+	m.set_shader_parameter("ang0", randf() * TAU)
 
 ## Onda da Cruz Magna: nasce no Paladino e anda com ele.
 func cross(who: Node3D, r: float, col: Color) -> void:
